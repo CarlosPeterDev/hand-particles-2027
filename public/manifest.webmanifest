@@ -1,0 +1,18 @@
+{
+  "name": "Hand Particles 2027",
+  "short_name": "Particles 2027",
+  "description": "Hand-controlled 3D holiday particle morphing studio powered by MediaPipe & Three.js",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#05070d",
+  "theme_color": "#05070d",
+  "icons": [
+    {
+      "src": "/icons/tree-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

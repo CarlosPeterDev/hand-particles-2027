@@ -4,9 +4,12 @@ import {
   CameraOff,
   Download,
   HelpCircle,
+  Maximize2,
+  Minimize2,
   Music,
   Pause,
   Play,
+  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -14,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { SHAPE_CATALOG } from '../utils/shapes';
+import ChristmasTreeLogo from './ChristmasTreeLogo';
 
 export default function HudControls({
   activeShape,
@@ -35,6 +39,10 @@ export default function HudControls({
   onChangeAudioMode,
   onSnapPng,
   onTriggerBurst,
+  isFullscreen,
+  onToggleFullscreen,
+  canInstallApp,
+  onInstallApp,
   videoRef,
   overlayCanvasRef,
 }) {
@@ -47,10 +55,8 @@ export default function HudControls({
   return (
     <>
       <div className="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[#090d1a]/75 backdrop-blur-xl border border-white/15 shadow-lg">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400/25 to-cyan-400/25 border border-white/15 flex items-center justify-center font-display font-bold text-xs text-amber-200">
-            {activeMeta.badge}
-          </div>
+        <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#090d1a]/75 backdrop-blur-xl border border-white/15 shadow-lg">
+          <ChristmasTreeLogo className="w-8 h-8 shrink-0" />
           <div className="leading-tight">
             <div className="text-xs sm:text-sm font-semibold text-white flex items-center gap-2">
               <span>{activeMeta.name}</span>
@@ -145,6 +151,31 @@ export default function HudControls({
             <Download className="w-3.5 h-3.5 text-cyan-300" />
             <span className="hidden sm:inline">Snap PNG</span>
           </button>
+
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode'}
+            className="p-2 rounded-2xl bg-[#090d1a]/75 hover:bg-white/15 backdrop-blur-xl border border-white/15 text-slate-200 transition"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4 text-cyan-300" />
+            ) : (
+              <Maximize2 className="w-4 h-4 text-cyan-300" />
+            )}
+          </button>
+
+          {canInstallApp && (
+            <button
+              type="button"
+              onClick={onInstallApp}
+              title="Install as Web App"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 backdrop-blur-xl border border-emerald-400/35 text-xs font-medium text-emerald-200 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Install</span>
+            </button>
+          )}
 
           <button
             type="button"

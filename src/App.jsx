@@ -40,6 +40,9 @@ export default function App() {
   const [audioVolume, setAudioVolume] = useState(0.55);
   const [audioMode, setAudioMode] = useState('synth');
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+
   const [isPortraitPhone, setIsPortraitPhone] = useState(false);
   const [dismissedPortrait, setDismissedPortrait] = useState(false);
 
@@ -86,6 +89,41 @@ export default function App() {
       window.removeEventListener('orientationchange', checkOrientation);
     };
   }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen is unsupported
+    }
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    setInstallPrompt(null);
+  }, [installPrompt]);
 
   useEffect(() => {
     return () => {
@@ -277,6 +315,10 @@ export default function App() {
           quality={quality}
           onChangeQuality={setQuality}
           onSnapPng={handleSnapPng}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
+          canInstallApp={Boolean(installPrompt)}
+          onInstallApp={handleInstallApp}
           isLoadingCamera={isLoadingCamera}
           cameraError={cameraError}
         />
@@ -303,6 +345,10 @@ export default function App() {
           onChangeAudioMode={handleChangeAudioMode}
           onSnapPng={handleSnapPng}
           onTriggerBurst={() => setBurstSignal((n) => n + 1)}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
+          canInstallApp={Boolean(installPrompt)}
+          onInstallApp={handleInstallApp}
           videoRef={videoRef}
           overlayCanvasRef={overlayCanvasRef}
         />
