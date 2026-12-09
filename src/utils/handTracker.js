@@ -22,8 +22,9 @@ export class HandTrackerService {
     this.landmarker = null;
     this.lastVideoTime = -1;
     this.prevPalm = null;
-    this.lastFistTime = 0;
-    this.wasFist = false;
+    this.prevFingersUp = 0;
+    this.wasClosedOrPartial = false;
+    this.lastClosedTime = 0;
     this.gestureHistory = [];
     this.stableGesture = null;
   }
@@ -31,17 +32,31 @@ export class HandTrackerService {
   async init() {
     if (this.landmarker) return this.landmarker;
     const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
-    this.landmarker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath: MODEL_URL,
-        delegate: 'GPU',
-      },
-      runningMode: 'VIDEO',
-      numHands: 2,
-      minHandDetectionConfidence: 0.55,
-      minHandPresenceConfidence: 0.55,
-      minTrackingConfidence: 0.55,
-    });
+    try {
+      this.landmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: MODEL_URL,
+          delegate: 'GPU',
+        },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      });
+    } catch {
+      this.landmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: MODEL_URL,
+          delegate: 'CPU',
+        },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      });
+    }
     return this.landmarker;
   }
 
@@ -49,6 +64,7 @@ export class HandTrackerService {
     const wrist = landmarks[0];
     const thumbTip = landmarks[4];
     const thumbIp = landmarks[3];
+    const indexTip = landmarks[8];
     const indexMcp = landmarks[5];
     const middleMcp = landmarks[9];
     const pinkyMcp = landmarks[17];
@@ -66,16 +82,18 @@ export class HandTrackerService {
     for (const [tipIdx, pipIdx] of fingerPairs) {
       const tipDist = dist2D(landmarks[tipIdx], wrist);
       const pipDist = dist2D(landmarks[pipIdx], wrist);
-      if (tipDist > pipDist * 1.12) fingersUp += 1;
+      if (tipDist > pipDist * 1.06) {
+        fingersUp += 1;
+      }
     }
 
     const thumbOut =
-      dist2D(thumbTip, pinkyMcp) > dist2D(thumbIp, pinkyMcp) * 1.12 &&
-      dist2D(thumbTip, indexMcp) > palmScale * 0.42;
+      dist2D(thumbTip, pinkyMcp) > dist2D(thumbIp, pinkyMcp) * 1.08 &&
+      dist2D(thumbTip, indexMcp) > palmScale * 0.38;
     if (thumbOut) fingersUp += 1;
 
-    const pinchNorm = dist2D(thumbTip, landmarks[8]) / palmScale;
-    const pinchFactor = Math.min(1.5, Math.max(0.55, 0.55 + (pinchNorm - 0.18) * 1.05));
+    const pinchNorm = dist2D(thumbTip, indexTip) / palmScale;
+    const pinchFactor = Math.min(1.55, Math.max(0.55, 0.55 + (pinchNorm - 0.18) * 1.05));
 
     const cx = (wrist.x + indexMcp.x + pinkyMcp.x) / 3;
     const cy = (wrist.y + indexMcp.y + pinkyMcp.y) / 3;
@@ -89,6 +107,8 @@ export class HandTrackerService {
       pinchFactor,
       cx,
       cy,
+      indexTipX: (0.5 - indexTip.x) * 4.8,
+      indexTipY: (0.5 - indexTip.y) * 3.0,
       roll,
       depthZ,
     };
@@ -105,6 +125,7 @@ export class HandTrackerService {
     if (hands.length === 0) {
       this.prevPalm = null;
       this.gestureHistory = [];
+      this.wasClosedOrPartial = false;
       return {
         handCount: 0,
         hands: [],
@@ -112,6 +133,8 @@ export class HandTrackerService {
         fingersUp: 0,
         offsetX: 0,
         offsetY: 0,
+        indexTipX: 0,
+        indexTipY: 0,
         depthZ: 0,
         roll: 0,
         pinchFactor: 1,
@@ -128,7 +151,7 @@ export class HandTrackerService {
     let velocity = 0;
     if (this.prevPalm) {
       velocity = Math.min(
-        1.5,
+        1.6,
         Math.hypot(primary.cx - this.prevPalm.x, primary.cy - this.prevPalm.y) * 18
       );
     }
@@ -142,15 +165,20 @@ export class HandTrackerService {
     }
 
     let burstTriggered = false;
-    if (primary.isFist) {
-      this.wasFist = true;
-      this.lastFistTime = nowMs;
-    } else if (primary.isOpenPalm && this.wasFist && nowMs - this.lastFistTime < 850) {
+    if (primary.fingersUp <= 2) {
+      this.wasClosedOrPartial = true;
+      this.lastClosedTime = nowMs;
+    } else if (
+      primary.isOpenPalm &&
+      this.wasClosedOrPartial &&
+      nowMs - this.lastClosedTime < 900
+    ) {
       burstTriggered = true;
-      this.wasFist = false;
-    } else if (nowMs - this.lastFistTime > 900) {
-      this.wasFist = false;
+      this.wasClosedOrPartial = false;
+    } else if (nowMs - this.lastClosedTime > 1000) {
+      this.wasClosedOrPartial = false;
     }
+    this.prevFingersUp = primary.fingersUp;
 
     let rawGesture = 'trail';
     if (primary.isFist) rawGesture = 'sleigh';
@@ -161,9 +189,9 @@ export class HandTrackerService {
     else if (primary.fingersUp >= 5) rawGesture = 'snowflake';
 
     this.gestureHistory.push(rawGesture);
-    if (this.gestureHistory.length > 5) this.gestureHistory.shift();
+    if (this.gestureHistory.length > 4) this.gestureHistory.shift();
     if (
-      this.gestureHistory.length >= 4 &&
+      this.gestureHistory.length >= 3 &&
       this.gestureHistory.every((g) => g === rawGesture)
     ) {
       this.stableGesture = rawGesture;
@@ -177,6 +205,8 @@ export class HandTrackerService {
       isFist: primary.isFist,
       offsetX,
       offsetY,
+      indexTipX: primary.indexTipX,
+      indexTipY: primary.indexTipY,
       depthZ: primary.depthZ,
       roll: primary.roll,
       pinchFactor: primary.pinchFactor,

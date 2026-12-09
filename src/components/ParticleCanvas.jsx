@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import { generateShapeData } from '../utils/shapes';
 
 export const QUALITY_COUNTS = {
-  low: 6500,
-  medium: 14000,
-  high: 25000,
+  veryLow: 2500,
+  low: 6000,
+  normal: 12000,
+  high: 24000,
 };
 
 const VERTEX_SHADER = /* glsl */ `
@@ -57,7 +58,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
   const cameraRef = useRef(null);
 
   const simRef = useRef({
-    count: QUALITY_COUNTS[quality] || QUALITY_COUNTS.medium,
+    count: QUALITY_COUNTS[quality] || QUALITY_COUNTS.normal,
     targetPositions: null,
     targetColors: null,
     velocities: null,
@@ -68,6 +69,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     smoothZ: 0,
     smoothScale: 1,
     smoothRoll: 0,
+    trailCursor: 0,
   });
 
   useImperativeHandle(ref, () => ({
@@ -85,27 +87,31 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     },
   }));
 
+  const applyBurstShockwave = () => {
+    simRef.current.burstEnergy = 1.0;
+    simRef.current.swirlBoost = 1.25;
+    const vel = simRef.current.velocities;
+    const geo = sceneRef.current?.getObjectByName('mainParticles')?.geometry;
+    if (vel && geo) {
+      const pos = geo.attributes.position.array;
+      const count = simRef.current.count;
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        const x = pos[i3];
+        const y = pos[i3 + 1];
+        const z = pos[i3 + 2];
+        const len = Math.max(0.15, Math.hypot(x, y, z));
+        const kick = 4.6 + (i % 7) * 0.4;
+        vel[i3] += (x / len) * kick;
+        vel[i3 + 1] += (y / len) * kick;
+        vel[i3 + 2] += (z / len) * kick;
+      }
+    }
+  };
+
   useEffect(() => {
     if (burstSignal > 0) {
-      simRef.current.burstEnergy = 1.0;
-      simRef.current.swirlBoost = 1.2;
-      const vel = simRef.current.velocities;
-      const geo = sceneRef.current?.getObjectByName('mainParticles')?.geometry;
-      if (vel && geo) {
-        const pos = geo.attributes.position.array;
-        const count = simRef.current.count;
-        for (let i = 0; i < count; i++) {
-          const i3 = i * 3;
-          const x = pos[i3];
-          const y = pos[i3 + 1];
-          const z = pos[i3 + 2];
-          const len = Math.max(0.15, Math.hypot(x, y, z));
-          const kick = 4.2 + (i % 7) * 0.35;
-          vel[i3] += (x / len) * kick;
-          vel[i3 + 1] += (y / len) * kick;
-          vel[i3 + 2] += (z / len) * kick;
-        }
-      }
+      applyBurstShockwave();
     }
   }, [burstSignal]);
 
@@ -113,7 +119,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     const container = containerRef.current;
     if (!container) return;
 
-    const count = QUALITY_COUNTS[quality] || QUALITY_COUNTS.medium;
+    const count = QUALITY_COUNTS[quality] || QUALITY_COUNTS.normal;
     simRef.current.count = count;
 
     const scene = new THREE.Scene();
@@ -174,7 +180,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     points.name = 'mainParticles';
     scene.add(points);
 
-    const bgCount = 650;
+    const bgCount = 550;
     const bgPos = new Float32Array(bgCount * 3);
     const bgCol = new Float32Array(bgCount * 3);
     const bgSeeds = new Float32Array(bgCount);
@@ -239,8 +245,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       sim.burstEnergy = Math.max(0, sim.burstEnergy - dt * 1.4);
 
       if (hand && hand.burstTriggered) {
-        sim.burstEnergy = 1.0;
-        sim.swirlBoost = 1.2;
+        applyBurstShockwave();
       }
 
       const hasHand = hand && hand.handCount > 0;
@@ -265,6 +270,26 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       const tPos = sim.targetPositions;
       const tCol = sim.targetColors;
       const vel = sim.velocities;
+
+      if (hasHand && hand.fingersUp === 1 && hand.velocity > 0.06) {
+        const emitCount = Math.min(90, Math.floor(count * 0.015));
+        const localTipX = hand.indexTipX - sim.smoothX;
+        const localTipY = hand.indexTipY - sim.smoothY;
+        for (let e = 0; e < emitCount; e++) {
+          const idx = (sim.trailCursor + e) % count;
+          const i3 = idx * 3;
+          posArr[i3] = localTipX + (Math.random() - 0.5) * 0.16;
+          posArr[i3 + 1] = localTipY + (Math.random() - 0.5) * 0.16;
+          posArr[i3 + 2] = (Math.random() - 0.5) * 0.22;
+          vel[i3] = (Math.random() - 0.5) * 0.6;
+          vel[i3 + 1] = (Math.random() - 0.5) * 0.6;
+          vel[i3 + 2] = (Math.random() - 0.5) * 0.6;
+          colArr[i3] = 1.0;
+          colArr[i3 + 1] = 0.88;
+          colArr[i3 + 2] = 0.35;
+        }
+        sim.trailCursor = (sim.trailCursor + emitCount) % count;
+      }
 
       const swirlForce = 2.4 * sim.swirlBoost + handVel * 1.35 + audio.bass * 0.85;
       const springK = 5.4;
@@ -312,8 +337,8 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       points.scale.setScalar(sim.smoothScale * audioScale);
       points.rotation.y = hasHand
         ? sim.smoothX * 0.22 + Math.sin(t * 0.6) * 0.14
-        : t * 0.24;
-      points.rotation.x = hasHand ? -sim.smoothY * 0.14 : Math.sin(t * 0.35) * 0.08;
+        : Math.sin(t * 0.45) * 0.12;
+      points.rotation.x = hasHand ? -sim.smoothY * 0.14 : Math.sin(t * 0.35) * 0.06;
       points.rotation.z = sim.smoothRoll;
 
       material.uniforms.uTime.value = t;

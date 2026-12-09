@@ -7,27 +7,11 @@ import { HandTrackerService, drawLandmarksOnCanvas } from './utils/handTracker';
 import { HolidayAudioEngine } from './utils/audioEngine';
 import { SHAPE_CATALOG } from './utils/shapes';
 
-const KEY_TO_SHAPE = {
-  '0': 'trail',
-  '1': 'snowman',
-  '2': 'tree',
-  '3': 'reindeer',
-  '4': 'gift',
-  '5': 'snowflake',
-  '6': 'year2027',
-  '7': 'saturn',
-  '8': 'galaxy',
-  '9': 'heart',
-  f: 'fireworks',
-  F: 'fireworks',
-};
-
 export default function App() {
   const [showIntro, setShowIntro] = useState(true);
-  const [activeShape, setActiveShape] = useState('trail');
-  const [customText, setCustomText] = useState('HAPPY 2027');
+  const [activeShape, setActiveShape] = useState('intro2027');
   const [quality, setQuality] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 900 ? 'low' : 'medium'
+    typeof window !== 'undefined' && window.innerWidth < 900 ? 'low' : 'normal'
   );
   const [burstSignal, setBurstSignal] = useState(0);
 
@@ -64,6 +48,8 @@ export default function App() {
     fingersUp: 0,
     offsetX: 0,
     offsetY: 0,
+    indexTipX: 0,
+    indexTipY: 0,
     depthZ: 0,
     roll: 0,
     pinchFactor: 1,
@@ -157,7 +143,7 @@ export default function App() {
     setIsLoadingCamera(true);
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Webcam API is unavailable in this browser. Try HTTPS or manual mode.');
+        throw new Error('Webcam API is unavailable in this browser. Please open over HTTPS.');
       }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -181,9 +167,10 @@ export default function App() {
 
       setCameraActive(true);
       setShowIntro(false);
+      setActiveShape('trail');
     } catch (err) {
       setCameraError(
-        err?.message || 'Camera permission denied or unavailable. You can still explore manually!'
+        err?.message || 'Camera permission denied or unavailable. Please allow camera access to sculpt with your hands.'
       );
       stopCamera();
     } finally {
@@ -275,43 +262,44 @@ export default function App() {
     canvasRef.current?.capturePng(meta?.name || activeShape);
   }, [activeShape]);
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
-        return;
-      }
-      if (KEY_TO_SHAPE[e.key]) {
-        setActiveShape(KEY_TO_SHAPE[e.key]);
-      } else if (e.code === 'Space') {
-        e.preventDefault();
-        setBurstSignal((n) => n + 1);
-      } else if (e.key === 'm' || e.key === 'M') {
-        handleToggleAudioPlay();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleAudioPlay]);
-
   return (
     <main className="relative w-[100dvw] h-[100dvh] overflow-hidden bg-[#05070d]">
       <ParticleCanvas
         ref={canvasRef}
         shapeId={activeShape}
-        customText={customText}
+        customText="MERRY CHRISTMAS 2027"
         quality={quality}
         handStateRef={handStateRef}
         audioEngine={audioRef.current}
         burstSignal={burstSignal}
       />
 
+      <div
+        className={`fixed right-3 bottom-4 z-20 w-32 sm:w-44 aspect-video rounded-2xl overflow-hidden border border-white/20 bg-slate-950/80 shadow-xl transition-opacity duration-300 ${
+          cameraActive && !showIntro ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-cover scale-x-[-1]"
+        />
+        <canvas
+          ref={overlayCanvasRef}
+          width={320}
+          height={180}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        />
+        <div className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/55 text-[9px] text-slate-300">
+          Local AI • Not Recorded
+        </div>
+      </div>
+
       {showIntro && (
         <IntroOverlay
           onStartCamera={startCamera}
-          onStartDemo={() => {
-            setShowIntro(false);
-            setActiveShape('tree');
-          }}
           quality={quality}
           onChangeQuality={setQuality}
           onSnapPng={handleSnapPng}
@@ -327,9 +315,6 @@ export default function App() {
       {!showIntro && (
         <HudControls
           activeShape={activeShape}
-          onSelectShape={setActiveShape}
-          customText={customText}
-          onChangeCustomText={setCustomText}
           quality={quality}
           onChangeQuality={setQuality}
           cameraActive={cameraActive}
@@ -344,13 +329,10 @@ export default function App() {
           onChangeAudioVolume={handleChangeAudioVolume}
           onChangeAudioMode={handleChangeAudioMode}
           onSnapPng={handleSnapPng}
-          onTriggerBurst={() => setBurstSignal((n) => n + 1)}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           canInstallApp={Boolean(installPrompt)}
           onInstallApp={handleInstallApp}
-          videoRef={videoRef}
-          overlayCanvasRef={overlayCanvasRef}
         />
       )}
 
