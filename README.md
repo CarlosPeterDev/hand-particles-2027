@@ -23,6 +23,7 @@ A hand-controlled 3D particle morphing web application powered by **MediaPipe Ha
 - **2027 Spatial Intro, Quality & Capture:**
   - `Low / Medium / High` particle density toggle (`6,500` / `14,000` / `25,000` particles).
   - **Snap PNG** instant high-res canvas export.
+  - **Auto-start camera:** The camera starts as soon as the site opens (no start button) and runs in the background with no on-screen preview. Use the **Cam On / Cam Off** button to pause or retry.
   - **100% Local Privacy:** Webcam landmarks are processed strictly on-device in the browser; no video is recorded or uploaded.
 
 ## Audio & Licensing

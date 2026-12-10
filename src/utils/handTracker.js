@@ -4,14 +4,13 @@ const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task';
 
-const HAND_CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 4],
-  [0, 5], [5, 6], [6, 7], [7, 8],
-  [5, 9], [9, 10], [10, 11], [11, 12],
-  [9, 13], [13, 14], [14, 15], [15, 16],
-  [13, 17], [17, 18], [18, 19], [19, 20],
-  [0, 17],
-];
+const HAND_OPTIONS = {
+  runningMode: 'VIDEO',
+  numHands: 2,
+  minHandDetectionConfidence: 0.45,
+  minHandPresenceConfidence: 0.45,
+  minTrackingConfidence: 0.45,
+};
 
 function dist2D(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -27,37 +26,77 @@ export class HandTrackerService {
     this.lastClosedTime = 0;
     this.gestureHistory = [];
     this.stableGesture = null;
+    this.vision = null;
+    this.delegate = null;
+    this.errorCount = 0;
+    this.switching = false;
+    this.disposed = false;
+    this.failed = false;
+    this.lastError = '';
+  }
+
+  async createLandmarker(delegate) {
+    if (!this.vision) {
+      this.vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+    }
+    return HandLandmarker.createFromOptions(this.vision, {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      ...HAND_OPTIONS,
+    });
   }
 
   async init() {
     if (this.landmarker) return this.landmarker;
-    const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+    this.disposed = false;
+    this.failed = false;
+    this.errorCount = 0;
     try {
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: 'GPU',
-        },
-        runningMode: 'VIDEO',
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
+      this.landmarker = await this.createLandmarker('GPU');
+      this.delegate = 'GPU';
     } catch {
-      this.landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: 'CPU',
-        },
-        runningMode: 'VIDEO',
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
+      this.landmarker = await this.createLandmarker('CPU');
+      this.delegate = 'CPU';
     }
     return this.landmarker;
+  }
+
+  // GPU creation can succeed on devices where GPU inference later throws on every
+  // frame. After a few consecutive errors, rebuild on CPU; if CPU also fails, give up
+  // and flag `failed` so the app can tell the user instead of failing silently.
+  handleDetectError(err) {
+    this.errorCount += 1;
+    if (this.errorCount < 3) return;
+    this.errorCount = 0;
+
+    if (this.delegate === 'GPU') {
+      this.switching = true;
+      const old = this.landmarker;
+      this.landmarker = null;
+      try {
+        old?.close();
+      } catch {
+        // ignore close errors
+      }
+      this.createLandmarker('CPU')
+        .then((lm) => {
+          if (this.disposed) {
+            lm.close();
+            return;
+          }
+          this.landmarker = lm;
+          this.delegate = 'CPU';
+        })
+        .catch(() => {
+          this.failed = true;
+          this.lastError = 'Hand tracking could not start on this device.';
+        })
+        .finally(() => {
+          this.switching = false;
+        });
+    } else {
+      this.failed = true;
+      this.lastError = err?.message || 'Hand tracking stopped working on this device.';
+    }
   }
 
   analyzeHand(landmarks) {
@@ -115,11 +154,19 @@ export class HandTrackerService {
   }
 
   detect(videoEl, nowMs) {
+    if (this.failed || this.switching) return null;
     if (!this.landmarker || !videoEl || videoEl.readyState < 2) return null;
     if (videoEl.currentTime === this.lastVideoTime) return null;
     this.lastVideoTime = videoEl.currentTime;
 
-    const result = this.landmarker.detectForVideo(videoEl, nowMs);
+    let result;
+    try {
+      result = this.landmarker.detectForVideo(videoEl, nowMs);
+      this.errorCount = 0;
+    } catch (err) {
+      this.handleDetectError(err);
+      return null;
+    }
     const hands = result?.handLandmarks || [];
 
     if (hands.length === 0) {
@@ -217,41 +264,10 @@ export class HandTrackerService {
   }
 
   dispose() {
+    this.disposed = true;
     if (this.landmarker) {
       this.landmarker.close();
       this.landmarker = null;
     }
   }
-}
-
-export function drawLandmarksOnCanvas(ctx, hands, width, height) {
-  ctx.clearRect(0, 0, width, height);
-  if (!hands || hands.length === 0) return;
-
-  ctx.save();
-  ctx.translate(width, 0);
-  ctx.scale(-1, 1);
-
-  hands.forEach((landmarks, hIdx) => {
-    ctx.strokeStyle = hIdx === 0 ? 'rgba(56, 189, 248, 0.85)' : 'rgba(250, 204, 21, 0.85)';
-    ctx.lineWidth = 1.8;
-    for (const [start, end] of HAND_CONNECTIONS) {
-      const a = landmarks[start];
-      const b = landmarks[end];
-      ctx.beginPath();
-      ctx.moveTo(a.x * width, a.y * height);
-      ctx.lineTo(b.x * width, b.y * height);
-      ctx.stroke();
-    }
-
-    landmarks.forEach((pt, idx) => {
-      const isTip = idx === 4 || idx === 8 || idx === 12 || idx === 16 || idx === 20;
-      ctx.fillStyle = isTip ? '#facc15' : '#e0f2fe';
-      ctx.beginPath();
-      ctx.arc(pt.x * width, pt.y * height, isTip ? 3.2 : 2, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  });
-
-  ctx.restore();
 }

@@ -29,6 +29,8 @@ export default function HudControls({
   quality,
   onChangeQuality,
   cameraActive,
+  cameraLoading,
+  cameraError,
   onToggleCamera,
   handStats,
   audioPlaying,
@@ -62,12 +64,18 @@ export default function HudControls({
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div
+              className={`text-[11px] max-w-[70vw] sm:max-w-sm ${
+                cameraError && !cameraActive ? 'text-rose-300' : 'text-slate-400'
+              }`}
+            >
               {handStats.handCount > 0
                 ? `Scale ${(handStats.pinchFactor * (handStats.twoHandScale || 1)).toFixed(2)}x • ${activeMeta.gesture}`
                 : cameraActive
                 ? 'Hold your hand in front of the camera'
-                : 'Camera paused — click Cam Off to resume'}
+                : cameraLoading
+                ? 'Starting camera…'
+                : cameraError || 'Camera is off — tap Cam Off to enable'}
             </div>
           </div>
         </div>
@@ -174,7 +182,9 @@ export default function HudControls({
             }`}
           >
             {cameraActive ? <Camera className="w-3.5 h-3.5" /> : <CameraOff className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{cameraActive ? 'Cam On' : 'Cam Off'}</span>
+            <span className="hidden sm:inline">
+              {cameraLoading ? 'Starting' : cameraActive ? 'Cam On' : 'Cam Off'}
+            </span>
           </button>
 
           <button

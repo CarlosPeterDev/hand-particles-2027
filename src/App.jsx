@@ -1,14 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import ParticleCanvas from './components/ParticleCanvas';
-import IntroOverlay from './components/IntroOverlay';
 import HudControls from './components/HudControls';
-import { HandTrackerService, drawLandmarksOnCanvas } from './utils/handTracker';
+import { HandTrackerService } from './utils/handTracker';
 import { HolidayAudioEngine } from './utils/audioEngine';
 import { SHAPE_CATALOG } from './utils/shapes';
 
+function friendlyCameraError(err) {
+  switch (err?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Camera permission is blocked. Allow camera access for this site, then tap Cam Off to retry.';
+    case 'NotFoundError':
+    case 'OverconstrainedError':
+      return 'No camera was found on this device.';
+    case 'NotReadableError':
+    case 'AbortError':
+      return 'The camera is busy or in use by another app. Close it, then tap Cam Off to retry.';
+    default:
+      return err?.message || 'Could not start the camera. Tap Cam Off to retry.';
+  }
+}
+
 export default function App() {
-  const [showIntro, setShowIntro] = useState(true);
   const [activeShape, setActiveShape] = useState('intro2027');
   const [quality, setQuality] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 900 ? 'low' : 'normal'
@@ -39,7 +53,9 @@ export default function App() {
 
   const canvasRef = useRef(null);
   const videoRef = useRef(null);
-  const overlayCanvasRef = useRef(null);
+  const mountedRef = useRef(false);
+  const startingRef = useRef(false);
+  const autoStartedRef = useRef(false);
   const streamRef = useRef(null);
   const trackerRef = useRef(null);
   const audioRef = useRef(null);
@@ -112,7 +128,9 @@ export default function App() {
   }, [installPrompt]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -139,11 +157,13 @@ export default function App() {
   }, []);
 
   const startCamera = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
     setCameraError('');
     setIsLoadingCamera(true);
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Webcam API is unavailable in this browser. Please open over HTTPS.');
+        throw new Error('Camera API is unavailable in this browser. Please open the site over HTTPS.');
       }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -153,12 +173,26 @@ export default function App() {
         },
         audio: false,
       });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
+      if (trackerRef.current?.failed) {
+        trackerRef.current.dispose();
+        trackerRef.current = null;
+      }
       if (!trackerRef.current) {
         trackerRef.current = new HandTrackerService();
       }
-      await trackerRef.current.init();
+      try {
+        await trackerRef.current.init();
+      } catch {
+        throw new Error(
+          'Could not load the hand-tracking model. Check your internet connection, then tap Cam Off to retry.'
+        );
+      }
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -166,22 +200,29 @@ export default function App() {
       }
 
       setCameraActive(true);
-      setShowIntro(false);
       setActiveShape('trail');
     } catch (err) {
-      setCameraError(
-        err?.message || 'Camera permission denied or unavailable. Please allow camera access to sculpt with your hands.'
-      );
+      setCameraError(friendlyCameraError(err));
       stopCamera();
     } finally {
+      startingRef.current = false;
       setIsLoadingCamera(false);
     }
   }, [stopCamera]);
+
+  // Start the camera as soon as the site opens (no "start" button).
+  useEffect(() => {
+    if (autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    startCamera();
+  }, [startCamera]);
 
   useEffect(() => {
     if (!cameraActive) return;
     let rafId = 0;
     let lastUiSync = 0;
+    let gotFrame = false;
+    const startedAt = performance.now();
 
     const loop = (now) => {
       rafId = requestAnimationFrame(loop);
@@ -189,8 +230,23 @@ export default function App() {
       const tracker = trackerRef.current;
       if (!video || !tracker) return;
 
+      if (tracker.failed) {
+        setCameraError(
+          `${tracker.lastError || 'Hand tracking stopped working.'} Tap Cam Off to retry.`
+        );
+        stopCamera();
+        return;
+      }
+
       const res = tracker.detect(video, now);
-      if (!res) return;
+      if (!res) {
+        if (!gotFrame && now - startedAt > 10000) {
+          setCameraError('The camera is on but no video frames are arriving. Tap Cam Off to retry.');
+          stopCamera();
+        }
+        return;
+      }
+      gotFrame = true;
 
       handStateRef.current = res;
 
@@ -200,18 +256,6 @@ export default function App() {
 
       if (res.burstTriggered) {
         setBurstSignal((n) => n + 1);
-      }
-
-      if (overlayCanvasRef.current) {
-        const ctx = overlayCanvasRef.current.getContext('2d');
-        if (ctx) {
-          drawLandmarksOnCanvas(
-            ctx,
-            res.hands,
-            overlayCanvasRef.current.width,
-            overlayCanvasRef.current.height
-          );
-        }
       }
 
       if (now - lastUiSync > 140) {
@@ -227,7 +271,7 @@ export default function App() {
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [cameraActive]);
+  }, [cameraActive, stopCamera]);
 
   const handleToggleAudioPlay = useCallback(async () => {
     const eng = audioRef.current;
@@ -274,67 +318,40 @@ export default function App() {
         burstSignal={burstSignal}
       />
 
-      <div
-        className={`fixed right-3 bottom-4 z-20 w-32 sm:w-44 aspect-video rounded-2xl overflow-hidden border border-white/20 bg-slate-950/80 shadow-xl transition-opacity duration-300 ${
-          cameraActive && !showIntro ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="w-full h-full object-cover scale-x-[-1]"
-        />
-        <canvas
-          ref={overlayCanvasRef}
-          width={320}
-          height={180}
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        />
-        <div className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/55 text-[9px] text-slate-300">
-          Local AI • Not Recorded
-        </div>
-      </div>
+      {/* Camera feed stays running for hand tracking but is never shown on screen. */}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        aria-hidden="true"
+        className="fixed top-0 left-0 w-40 h-24 opacity-0 pointer-events-none -z-10"
+      />
 
-      {showIntro && (
-        <IntroOverlay
-          onStartCamera={startCamera}
-          quality={quality}
-          onChangeQuality={setQuality}
-          onSnapPng={handleSnapPng}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={handleToggleFullscreen}
-          canInstallApp={Boolean(installPrompt)}
-          onInstallApp={handleInstallApp}
-          isLoadingCamera={isLoadingCamera}
-          cameraError={cameraError}
-        />
-      )}
+      <HudControls
+        activeShape={activeShape}
+        quality={quality}
+        onChangeQuality={setQuality}
+        cameraActive={cameraActive}
+        cameraLoading={isLoadingCamera}
+        cameraError={cameraError}
+        onToggleCamera={() => (cameraActive ? stopCamera() : startCamera())}
+        handStats={handStats}
+        audioPlaying={audioPlaying}
+        audioMuted={audioMuted}
+        audioVolume={audioVolume}
+        audioMode={audioMode}
+        onToggleAudioPlay={handleToggleAudioPlay}
+        onToggleAudioMute={handleToggleAudioMute}
+        onChangeAudioVolume={handleChangeAudioVolume}
+        onChangeAudioMode={handleChangeAudioMode}
+        onSnapPng={handleSnapPng}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        canInstallApp={Boolean(installPrompt)}
+        onInstallApp={handleInstallApp}
+      />
 
-      {!showIntro && (
-        <HudControls
-          activeShape={activeShape}
-          quality={quality}
-          onChangeQuality={setQuality}
-          cameraActive={cameraActive}
-          onToggleCamera={() => (cameraActive ? stopCamera() : startCamera())}
-          handStats={handStats}
-          audioPlaying={audioPlaying}
-          audioMuted={audioMuted}
-          audioVolume={audioVolume}
-          audioMode={audioMode}
-          onToggleAudioPlay={handleToggleAudioPlay}
-          onToggleAudioMute={handleToggleAudioMute}
-          onChangeAudioVolume={handleChangeAudioVolume}
-          onChangeAudioMode={handleChangeAudioMode}
-          onSnapPng={handleSnapPng}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={handleToggleFullscreen}
-          canInstallApp={Boolean(installPrompt)}
-          onInstallApp={handleInstallApp}
-        />
-      )}
 
       {isPortraitPhone && !dismissedPortrait && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#05070d]/90 backdrop-blur-xl text-center">
