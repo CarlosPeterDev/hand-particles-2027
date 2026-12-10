@@ -1,49 +1,121 @@
-// Crisp, colourful "particle pictures": each Christmas figure is drawn on an offscreen
-// 2D canvas and then sampled pixel-by-pixel into particles (position + colour), so the
-// figures read clearly and stay upright instead of being loose procedural blobs.
+// Crisp, colourful "built" particle pictures.
+//
+// Every figure is a list of PARTS (a snowman = 3 balls, 2 arms, scarf, hat, face, buttons;
+// a gift = each box face, each ribbon strip, each bow loop ...). Each part is drawn on a 2D
+// canvas, sampled into coloured particles, and given its own start offset and delay, so the
+// figure is assembled piece by piece instead of dots just drifting to their places.
 
-function makeCanvas(cw, ch) {
+const DIRS = [
+  [-3.2, 0.2, 0],
+  [3.2, -0.2, 0],
+  [0.4, 3.0, 0],
+  [-0.4, -3.0, 0],
+  [-2.6, 2.2, 0.8],
+  [2.6, -2.2, 0.8],
+  [2.8, 2.0, -0.6],
+  [-2.8, -2.0, -0.6],
+];
+
+function makeCtx(cw, ch) {
   const canvas = document.createElement('canvas');
   canvas.width = cw;
   canvas.height = ch;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  return { canvas, ctx };
+  return canvas.getContext('2d', { willReadFrequently: true });
 }
 
-export function sampleDrawing(draw, { cw = 512, ch = 512, worldH = 4.4, count, rand, depth = 0.06, yOffset = 0 }) {
+export function sampleParts(spec, { count, rand, targetH = 3.9, maxW = 6.2, depth = 0.06 }) {
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
-  if (typeof document === 'undefined') return { positions: pos, colors: col };
+  const delays = new Float32Array(count);
+  const offsets = new Float32Array(count * 3);
+  const result = { positions: pos, colors: col, delays, offsets };
+  if (typeof document === 'undefined') return result;
 
-  const { ctx } = makeCanvas(cw, ch);
-  ctx.clearRect(0, 0, cw, ch);
-  draw(ctx, cw, ch);
-  const data = ctx.getImageData(0, 0, cw, ch).data;
+  const { cw = 512, ch = 512, parts } = spec;
+  const ctx = makeCtx(cw, ch);
+  const owner = new Int16Array(cw * ch).fill(-1);
+  const rgb = new Uint8Array(cw * ch * 3);
 
-  const px = [];
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      if (data[(y * cw + x) * 4 + 3] > 120) px.push(x, y);
+  // Later parts sit on top of earlier ones, so every pixel belongs to exactly one part.
+  parts.forEach((part, pi) => {
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.save();
+    part.draw(ctx, cw, ch);
+    ctx.restore();
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    for (let i = 0; i < cw * ch; i++) {
+      if (data[i * 4 + 3] > 120) {
+        owner[i] = pi;
+        rgb[i * 3] = data[i * 4];
+        rgb[i * 3 + 1] = data[i * 4 + 1];
+        rgb[i * 3 + 2] = data[i * 4 + 2];
+      }
+    }
+  });
+
+  let minX = cw;
+  let maxX = 0;
+  let minY = ch;
+  let maxY = 0;
+  const lists = parts.map(() => []);
+  for (let i = 0; i < cw * ch; i++) {
+    const o = owner[i];
+    if (o < 0) continue;
+    lists[o].push(i);
+    const x = i % cw;
+    const y = Math.floor(i / cw);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const total = lists.reduce((a, l) => a + l.length, 0);
+  if (total === 0) return result;
+
+  // Auto-fit and centre the whole figure on screen.
+  const scale = Math.min(targetH / (maxY - minY + 1), maxW / (maxX - minX + 1));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  // Particles per part, proportional to its area (keeps dot density even).
+  const counts = lists.map((l) => Math.floor((l.length / total) * count));
+  let rest = count - counts.reduce((a, b) => a + b, 0);
+  for (let k = 0; rest > 0; k = (k + 1) % counts.length) {
+    if (lists[k].length > 0) {
+      counts[k] += 1;
+      rest -= 1;
     }
   }
-  const n = px.length / 2;
-  if (n === 0) return { positions: pos, colors: col };
 
-  for (let i = 0; i < count; i++) {
-    const k = Math.floor(rand() * n) * 2;
-    const x = px[k];
-    const y = px[k + 1];
-    const di = (y * cw + x) * 4;
-    const i3 = i * 3;
-    pos[i3] = ((x + rand() - 0.5 - cw / 2) / ch) * worldH;
-    pos[i3 + 1] = ((ch / 2 - (y + rand() - 0.5)) / ch) * worldH + yOffset;
-    pos[i3 + 2] = (rand() - 0.5) * depth;
-    col[i3] = data[di] / 255;
-    col[i3 + 1] = data[di + 1] / 255;
-    col[i3 + 2] = data[di + 2] / 255;
-  }
-  return { positions: pos, colors: col };
+  const step = Math.min(0.42, 3.4 / parts.length);
+  let n = 0;
+  parts.forEach((part, pi) => {
+    const list = lists[pi];
+    if (list.length === 0) return;
+    const from = part.from || DIRS[pi % DIRS.length];
+    const delay = 0.55 + pi * step;
+    for (let j = 0; j < counts[pi]; j++) {
+      const idx = list[Math.floor(rand() * list.length)];
+      const x = idx % cw;
+      const y = Math.floor(idx / cw);
+      const i3 = n * 3;
+      pos[i3] = (x + rand() - 0.5 - cx) * scale;
+      pos[i3 + 1] = (cy - (y + rand() - 0.5)) * scale;
+      pos[i3 + 2] = (rand() - 0.5) * depth + (part.z || 0);
+      col[i3] = rgb[idx * 3] / 255;
+      col[i3 + 1] = rgb[idx * 3 + 1] / 255;
+      col[i3 + 2] = rgb[idx * 3 + 2] / 255;
+      delays[n] = delay + rand() * 0.12;
+      offsets[i3] = from[0];
+      offsets[i3 + 1] = from[1];
+      offsets[i3 + 2] = from[2];
+      n += 1;
+    }
+  });
+  return result;
 }
+
+/* ---------------------------- drawing helpers ---------------------------- */
 
 function circle(ctx, x, y, r, fill) {
   ctx.fillStyle = fill;
@@ -100,283 +172,422 @@ function roundRect(ctx, x, y, w, h, rad, fill) {
   ctx.fill();
 }
 
-export function drawSnowman(ctx) {
-  // twig arms
-  line(ctx, 160, 270, 62, 214, '#8a5a2b', 8);
-  line(ctx, 62, 214, 38, 180, '#8a5a2b', 6);
-  line(ctx, 62, 214, 30, 226, '#8a5a2b', 6);
-  line(ctx, 352, 270, 450, 214, '#8a5a2b', 8);
-  line(ctx, 450, 214, 474, 180, '#8a5a2b', 6);
-  line(ctx, 450, 214, 482, 226, '#8a5a2b', 6);
-
-  sphere(ctx, 256, 398, 106, '#ffffff', '#9cc9ee');
-  sphere(ctx, 256, 272, 80, '#ffffff', '#a8d0f0');
-  sphere(ctx, 256, 166, 58, '#ffffff', '#b2d7f3');
-
-  // hat
-  roundRect(ctx, 204, 58, 104, 56, 6, '#1b1b25');
-  roundRect(ctx, 182, 104, 148, 16, 8, '#1b1b25');
-  ctx.fillStyle = '#d62839';
-  ctx.fillRect(204, 92, 104, 12);
-
-  // scarf
-  roundRect(ctx, 196, 208, 120, 28, 12, '#d62839');
-  ctx.fillStyle = '#ffffff';
-  for (let x = 208; x < 306; x += 28) ctx.fillRect(x, 208, 8, 28);
-  polygon(ctx, [[290, 230], [322, 236], [330, 300], [298, 296]], '#d62839');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(294, 258, 34, 8);
-
-  // face
-  circle(ctx, 236, 156, 6.5, '#15151c');
-  circle(ctx, 276, 156, 6.5, '#15151c');
-  polygon(ctx, [[256, 168], [304, 178], [256, 186]], '#ff8a1f');
-  for (let i = 0; i < 5; i++) {
-    const a = Math.PI * (0.2 + i * 0.15);
-    circle(ctx, 256 + Math.cos(a) * 26 - 0, 188 + Math.sin(a) * 12, 3.2, '#15151c');
-  }
-
-  // buttons
-  circle(ctx, 256, 252, 7.5, '#15151c');
-  circle(ctx, 256, 288, 7.5, '#15151c');
-  circle(ctx, 256, 324, 7.5, '#15151c');
+function ellipse(ctx, x, y, rx, ry, rot, fill) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  ctx.fill();
 }
 
-export function drawTree(ctx) {
-  roundRect(ctx, 232, 432, 48, 54, 4, '#7a4a21');
+/* --------------------------------- shapes -------------------------------- */
 
+export function snowmanSpec() {
+  const twig = '#8a5a2b';
+  return {
+    parts: [
+      { draw: (c) => sphere(c, 256, 398, 106, '#ffffff', '#9cc9ee'), from: [0, -3.2, 0] },
+      { draw: (c) => sphere(c, 256, 272, 80, '#ffffff', '#a8d0f0'), from: [-3.2, -0.6, 0.4] },
+      { draw: (c) => sphere(c, 256, 166, 58, '#ffffff', '#b2d7f3'), from: [3.2, 0.6, 0.4] },
+      {
+        draw: (c) => {
+          line(c, 176, 266, 62, 214, twig, 8);
+          line(c, 62, 214, 38, 180, twig, 6);
+          line(c, 62, 214, 30, 226, twig, 6);
+        },
+        from: [-3.6, 0.4, 0],
+      },
+      {
+        draw: (c) => {
+          line(c, 336, 266, 450, 214, twig, 8);
+          line(c, 450, 214, 474, 180, twig, 6);
+          line(c, 450, 214, 482, 226, twig, 6);
+        },
+        from: [3.6, 0.4, 0],
+      },
+      {
+        draw: (c) => {
+          roundRect(c, 196, 208, 120, 28, 12, '#d62839');
+          c.fillStyle = '#ffffff';
+          for (let x = 208; x < 306; x += 28) c.fillRect(x, 208, 8, 28);
+          polygon(c, [[290, 230], [322, 236], [330, 300], [298, 296]], '#d62839');
+          c.fillStyle = '#ffffff';
+          c.fillRect(294, 258, 34, 8);
+        },
+        from: [0, 2.6, 0.6],
+      },
+      {
+        draw: (c) => {
+          roundRect(c, 204, 58, 104, 56, 6, '#1b1b25');
+          roundRect(c, 182, 104, 148, 16, 8, '#1b1b25');
+          c.fillStyle = '#d62839';
+          c.fillRect(204, 92, 104, 12);
+        },
+        from: [0, 3.6, 0],
+      },
+      {
+        draw: (c) => {
+          circle(c, 236, 156, 6.5, '#15151c');
+          circle(c, 276, 156, 6.5, '#15151c');
+          polygon(c, [[256, 168], [304, 178], [256, 186]], '#ff8a1f');
+          for (let i = 0; i < 5; i++) {
+            const a = Math.PI * (0.2 + i * 0.15);
+            circle(c, 256 + Math.cos(a) * 26, 188 + Math.sin(a) * 12, 3.2, '#15151c');
+          }
+        },
+        from: [0, 0.4, 3.0],
+      },
+      {
+        draw: (c) => {
+          circle(c, 256, 252, 7.5, '#15151c');
+          circle(c, 256, 288, 7.5, '#15151c');
+          circle(c, 256, 324, 7.5, '#15151c');
+        },
+        from: [0, -1.2, 3.0],
+      },
+    ],
+  };
+}
+
+export function treeSpec() {
   const tiers = [
     [[256, 64], [160, 206], [352, 206]],
     [[256, 128], [126, 304], [386, 304]],
     [[256, 212], [92, 430], [420, 430]],
   ];
-  tiers.forEach((t, i) => {
-    const g = ctx.createLinearGradient(0, t[0][1], 0, t[1][1]);
+  const tier = (i) => (c) => {
+    const t = tiers[i];
+    const g = c.createLinearGradient(0, t[0][1], 0, t[1][1]);
     g.addColorStop(0, '#2bd06a');
     g.addColorStop(1, i === 2 ? '#0c7a3b' : '#12974a');
-    polygon(ctx, t, g);
-  });
-
-  // golden garland
-  ctx.strokeStyle = '#ffd54a';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  [
-    [176, 188, 256, 214, 340, 182],
-    [146, 286, 256, 322, 372, 280],
-    [112, 412, 256, 454, 404, 408],
-  ].forEach(([x1, y1, cx, cy, x2, y2]) => {
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo(cx, cy, x2, y2);
-    ctx.stroke();
-  });
-
-  // ornaments
-  const orn = [
-    [236, 150, '#ff3b3b'], [282, 176, '#4aa8ff'], [206, 244, '#ffd54a'], [300, 250, '#ff3b3b'],
-    [256, 282, '#b36bff'], [172, 340, '#4aa8ff'], [338, 346, '#ffd54a'], [250, 360, '#ff3b3b'],
-    [128, 410, '#ffd54a'], [210, 404, '#b36bff'], [304, 408, '#4aa8ff'], [388, 410, '#ff3b3b'],
-  ];
-  orn.forEach(([x, y, c]) => sphere(ctx, x, y, 11, '#ffffff', c));
-
-  star(ctx, 256, 52, 34, 15, '#ffd23f');
+    polygon(c, t, g);
+  };
+  const garland = (x1, y1, cx, cy, x2, y2) => (c) => {
+    c.strokeStyle = '#ffd54a';
+    c.lineWidth = 7;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(x1, y1);
+    c.quadraticCurveTo(cx, cy, x2, y2);
+    c.stroke();
+  };
+  const ornaments = (list) => (c) => list.forEach(([x, y, col]) => sphere(c, x, y, 11, '#ffffff', col));
+  return {
+    parts: [
+      { draw: (c) => roundRect(c, 232, 432, 48, 54, 4, '#7a4a21'), from: [0, -3.2, 0] },
+      { draw: tier(2), from: [-3.6, -0.4, 0] },
+      { draw: garland(112, 412, 256, 454, 404, 408), from: [3.4, -1.6, 0.6] },
+      { draw: ornaments([[128, 410, '#ffd54a'], [210, 404, '#b36bff'], [304, 408, '#4aa8ff'], [388, 410, '#ff3b3b'], [250, 360, '#ff3b3b']]), from: [-2.4, -2.4, 2.4] },
+      { draw: tier(1), from: [3.6, 0.2, 0] },
+      { draw: garland(146, 286, 256, 322, 372, 280), from: [-3.4, 1.0, 0.6] },
+      { draw: ornaments([[172, 340, '#4aa8ff'], [338, 346, '#ffd54a'], [206, 244, '#ffd54a'], [300, 250, '#ff3b3b'], [256, 282, '#b36bff']]), from: [2.4, -1.2, 2.4] },
+      { draw: tier(0), from: [-3.4, 1.8, 0] },
+      { draw: garland(176, 188, 256, 214, 340, 182), from: [3.4, 2.0, 0.6] },
+      { draw: ornaments([[236, 150, '#ff3b3b'], [282, 176, '#4aa8ff']]), from: [0, 1.6, 2.6] },
+      { draw: (c) => star(c, 256, 52, 34, 15, '#ffd23f'), from: [0, 4.2, 0] },
+    ],
+  };
 }
 
-export function drawReindeer(ctx) {
+export function reindeerSpec() {
   const antler = '#e2c08f';
-  [-1, 1].forEach((s) => {
+  const antlers = (s) => (c) => {
     const x = (v) => 256 + s * v;
-    line(ctx, x(70), 170, x(104), 70, antler, 12);
-    line(ctx, x(104), 70, x(88), 22, antler, 10);
-    line(ctx, x(98), 96, x(150), 66, antler, 10);
-    line(ctx, x(150), 66, x(166), 28, antler, 8);
-    line(ctx, x(88), 126, x(142), 128, antler, 9);
-    line(ctx, x(104), 70, x(132), 30, antler, 8);
-  });
-
-  // ears
-  [-1, 1].forEach((s) => {
-    ctx.save();
-    ctx.translate(256 + s * 112, 196);
-    ctx.rotate(s * 0.5);
-    ctx.fillStyle = '#8b5a2b';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 22, 44, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e8a88a';
-    ctx.beginPath();
-    ctx.ellipse(0, 4, 11, 28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  });
-
-  // neck + chest
-  const neck = ctx.createLinearGradient(0, 330, 0, 500);
-  neck.addColorStop(0, '#8b5a2b');
-  neck.addColorStop(1, '#6a4020');
-  ctx.fillStyle = neck;
-  ctx.beginPath();
-  ctx.ellipse(256, 470, 84, 56, 0, 0, Math.PI * 2);
-  ctx.fill();
-  roundRect(ctx, 214, 330, 84, 120, 20, '#8b5a2b');
-  // collar + bells
-  roundRect(ctx, 196, 438, 120, 16, 8, '#d62839');
-  circle(ctx, 256, 462, 11, '#ffd23f');
-
-  // head
-  const head = ctx.createRadialGradient(236, 230, 20, 256, 260, 118);
-  head.addColorStop(0, '#b27a43');
-  head.addColorStop(1, '#7d4f27');
-  ctx.fillStyle = head;
-  ctx.beginPath();
-  ctx.ellipse(256, 262, 96, 108, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // muzzle
-  ctx.fillStyle = '#d8ab78';
-  ctx.beginPath();
-  ctx.ellipse(256, 336, 58, 46, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // eyes
-  [-1, 1].forEach((s) => {
-    circle(ctx, 256 + s * 40, 244, 17, '#ffffff');
-    circle(ctx, 256 + s * 40, 247, 9, '#15151c');
-  });
-
-  // glowing red nose
-  circle(ctx, 256, 352, 34, 'rgba(255,60,60,0.35)');
-  sphere(ctx, 256, 352, 25, '#ff8a8a', '#e01616');
+    line(c, x(70), 170, x(104), 70, antler, 12);
+    line(c, x(104), 70, x(88), 22, antler, 10);
+    line(c, x(98), 96, x(150), 66, antler, 10);
+    line(c, x(150), 66, x(166), 28, antler, 8);
+    line(c, x(88), 126, x(142), 128, antler, 9);
+    line(c, x(104), 70, x(132), 30, antler, 8);
+  };
+  const ear = (s) => (c) => {
+    c.save();
+    c.translate(256 + s * 112, 196);
+    c.rotate(s * 0.5);
+    ellipse(c, 0, 0, 22, 44, 0, '#8b5a2b');
+    ellipse(c, 0, 4, 11, 28, 0, '#e8a88a');
+    c.restore();
+  };
+  return {
+    parts: [
+      {
+        draw: (c) => {
+          const neck = c.createLinearGradient(0, 330, 0, 500);
+          neck.addColorStop(0, '#8b5a2b');
+          neck.addColorStop(1, '#6a4020');
+          ellipse(c, 256, 470, 84, 56, 0, neck);
+          roundRect(c, 214, 330, 84, 120, 20, '#8b5a2b');
+        },
+        from: [0, -3.2, 0],
+      },
+      {
+        draw: (c) => {
+          roundRect(c, 196, 438, 120, 16, 8, '#d62839');
+          circle(c, 256, 462, 11, '#ffd23f');
+        },
+        from: [0, -2.4, 2.0],
+      },
+      { draw: ear(-1), from: [-3.4, 1.0, 0] },
+      { draw: ear(1), from: [3.4, 1.0, 0] },
+      {
+        draw: (c) => {
+          const head = c.createRadialGradient(236, 230, 20, 256, 260, 118);
+          head.addColorStop(0, '#b27a43');
+          head.addColorStop(1, '#7d4f27');
+          ellipse(c, 256, 262, 96, 108, 0, head);
+        },
+        from: [0, 3.0, 0],
+      },
+      { draw: (c) => ellipse(c, 256, 336, 58, 46, 0, '#d8ab78'), from: [0, -1.6, 2.2] },
+      {
+        draw: (c) => {
+          [-1, 1].forEach((s) => {
+            circle(c, 256 + s * 40, 244, 17, '#ffffff');
+            circle(c, 256 + s * 40, 247, 9, '#15151c');
+          });
+        },
+        from: [0, 1.0, 3.0],
+      },
+      {
+        draw: (c) => {
+          circle(c, 256, 352, 34, 'rgba(255,60,60,0.35)');
+          sphere(c, 256, 352, 25, '#ff8a8a', '#e01616');
+        },
+        from: [0, -0.4, 3.4],
+      },
+      { draw: antlers(-1), from: [-3.4, 2.4, 0] },
+      { draw: antlers(1), from: [3.4, 2.4, 0] },
+    ],
+  };
 }
 
-export function drawGift(ctx) {
-  const body = ctx.createLinearGradient(0, 240, 0, 460);
-  body.addColorStop(0, '#e22b3b');
-  body.addColorStop(1, '#b3121f');
-  roundRect(ctx, 104, 236, 304, 224, 8, body);
-  roundRect(ctx, 86, 192, 340, 62, 8, '#c4182a');
-
-  // ribbon
-  ctx.fillStyle = '#ffc83d';
-  ctx.fillRect(230, 192, 52, 268);
-  ctx.fillRect(104, 322, 304, 42);
-  ctx.fillStyle = '#ffdf7a';
-  ctx.fillRect(230, 192, 14, 268);
-
-  // bow
-  [-1, 1].forEach((s) => {
-    ctx.save();
-    ctx.translate(256 + s * 52, 156);
-    ctx.rotate(s * 0.45);
-    ctx.strokeStyle = '#ffc83d';
-    ctx.lineWidth = 20;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 54, 34, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  });
-  sphere(ctx, 256, 186, 26, '#ffe9a0', '#ffb300');
+// Gift drawn as a 3D box: front face, right side face and top face are separate pieces,
+// plus the ribbon strips on each face, and the bow.
+export function giftSpec() {
+  const DX = 64;
+  const DY = -44;
+  const x0 = 112;
+  const x1 = 336;
+  const y0 = 268;
+  const y1 = 462;
+  const lx0 = 98;
+  const lx1 = 350;
+  const ly0 = 222;
+  const ly1 = 272;
+  const frontRed = (c) => {
+    const g = c.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0, '#e22b3b');
+    g.addColorStop(1, '#c0182a');
+    return g;
+  };
+  const gold = '#ffc83d';
+  const goldSide = '#d99a1a';
+  const goldTop = '#ffe27a';
+  const midX = (x0 + x1) / 2;
+  return {
+    parts: [
+      { draw: (c) => c.fillRect && (c.fillStyle = frontRed(c), c.fillRect(x0, y0, x1 - x0, y1 - y0)), from: [0, -3.2, 0] },
+      {
+        draw: (c) => polygon(c, [[x1, y0], [x1 + DX, y0 + DY], [x1 + DX, y1 + DY], [x1, y1]], '#8f0f1d'),
+        from: [3.6, -0.4, 0],
+      },
+      { draw: (c) => (c.fillStyle = '#d01a2c', c.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)), from: [-3.6, 1.0, 0] },
+      {
+        draw: (c) => polygon(c, [[lx1, ly0], [lx1 + DX, ly0 + DY], [lx1 + DX, ly1 + DY], [lx1, ly1]], '#7a0a17'),
+        from: [3.6, 1.6, 0],
+      },
+      {
+        draw: (c) => polygon(c, [[lx0, ly0], [lx0 + DX, ly0 + DY], [lx1 + DX, ly0 + DY], [lx1, ly0]], '#f45a69'),
+        from: [0, 3.4, 0],
+      },
+      { draw: (c) => (c.fillStyle = gold, c.fillRect(midX - 26, ly0, 52, y1 - ly0)), from: [-1.6, -3.0, 1.0] },
+      { draw: (c) => (c.fillStyle = gold, c.fillRect(x0, 340, x1 - x0, 40)), from: [-3.8, -1.0, 1.0] },
+      {
+        draw: (c) => polygon(c, [[x1, 340], [x1 + DX, 340 + DY], [x1 + DX, 380 + DY], [x1, 380]], goldSide),
+        from: [3.8, -1.4, 1.0],
+      },
+      {
+        draw: (c) =>
+          polygon(c, [[midX - 26, ly0], [midX - 26 + DX, ly0 + DY], [midX + 26 + DX, ly0 + DY], [midX + 26, ly0]], goldTop),
+        from: [0, 3.8, 1.0],
+      },
+      {
+        draw: (c) => {
+          c.strokeStyle = gold;
+          c.lineWidth = 20;
+          c.save();
+          c.translate(214, 150);
+          c.rotate(-0.45);
+          c.beginPath();
+          c.ellipse(0, 0, 54, 34, 0, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
+        },
+        from: [-3.4, 3.0, 0.6],
+      },
+      {
+        draw: (c) => {
+          c.strokeStyle = gold;
+          c.lineWidth = 20;
+          c.save();
+          c.translate(310, 150);
+          c.rotate(0.45);
+          c.beginPath();
+          c.ellipse(0, 0, 54, 34, 0, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
+        },
+        from: [3.4, 3.0, 0.6],
+      },
+      { draw: (c) => sphere(c, 262, 186, 26, '#ffe9a0', '#ffb300'), from: [0, 1.0, 3.4] },
+    ],
+  };
 }
 
-export function drawSnowflake(ctx) {
-  const cx = 256;
-  const cy = 256;
-  ctx.save();
-  ctx.translate(cx, cy);
-  for (let a = 0; a < 6; a++) {
-    ctx.save();
-    ctx.rotate((a * Math.PI) / 3);
-    line(ctx, 0, 0, 0, -214, '#b8f1ff', 14);
+export function snowflakeSpec() {
+  const arm = (a) => (c) => {
+    c.translate(256, 256);
+    c.rotate((a * Math.PI) / 3);
+    line(c, 0, 0, 0, -214, '#b8f1ff', 14);
     [[-70, 62], [-120, 48], [-166, 32]].forEach(([y, len]) => {
-      line(ctx, 0, y, -len * 0.8, y - len * 0.7, '#7fdcff', 9);
-      line(ctx, 0, y, len * 0.8, y - len * 0.7, '#7fdcff', 9);
+      line(c, 0, y, -len * 0.8, y - len * 0.7, '#7fdcff', 9);
+      line(c, 0, y, len * 0.8, y - len * 0.7, '#7fdcff', 9);
     });
-    circle(ctx, 0, -214, 11, '#ffffff');
-    ctx.restore();
+    circle(c, 0, -214, 11, '#ffffff');
+  };
+  const parts = [];
+  for (let a = 0; a < 6; a++) {
+    const ang = (a * Math.PI) / 3 - Math.PI / 2;
+    parts.push({ draw: arm(a), from: [Math.cos(ang) * 3.4, -Math.sin(ang) * 3.4, 0] });
   }
-  const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 50);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(1, '#8fe3ff');
-  circle(ctx, 0, 0, 44, g);
-  ctx.restore();
+  parts.push({
+    draw: (c) => {
+      const g = c.createRadialGradient(256, 256, 4, 256, 256, 50);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(1, '#8fe3ff');
+      circle(c, 256, 256, 44, g);
+    },
+    from: [0, 0, 3.6],
+  });
+  return { parts };
 }
 
-export function drawSleigh(ctx, cw) {
-  // greeting
-  ctx.fillStyle = '#ffd98a';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'italic 700 104px Georgia, "Times New Roman", serif';
-  ctx.fillText('Merry Christmas', cw / 2, 86);
-
-  // reindeer harness line
-  line(ctx, 612, 326, 770, 318, '#ffd23f', 4);
-
-  // sleigh body
-  const g = ctx.createLinearGradient(0, 290, 0, 420);
-  g.addColorStop(0, '#e2283f');
-  g.addColorStop(1, '#a50f24');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(214, 300);
-  ctx.quadraticCurveTo(226, 410, 318, 412);
-  ctx.lineTo(556, 412);
-  ctx.quadraticCurveTo(628, 400, 640, 318);
-  ctx.quadraticCurveTo(540, 340, 440, 322);
-  ctx.quadraticCurveTo(330, 304, 214, 300);
-  ctx.fill();
-  line(ctx, 232, 372, 628, 372, '#ffd23f', 7);
-
-  // runner
-  ctx.strokeStyle = '#ffd23f';
-  ctx.lineWidth = 9;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(206, 448);
-  ctx.lineTo(600, 448);
-  ctx.quadraticCurveTo(668, 448, 668, 396);
-  ctx.stroke();
-  line(ctx, 300, 412, 300, 448, '#ffd23f', 7);
-  line(ctx, 520, 412, 520, 448, '#ffd23f', 7);
-
-  // sack of gifts
-  sphere(ctx, 280, 292, 58, '#c4915a', '#8a5c2d');
-  roundRect(ctx, 252, 224, 56, 46, 6, '#2bb673');
-  roundRect(ctx, 304, 238, 44, 40, 6, '#3d8bff');
-
-  // Santa
-  sphere(ctx, 440, 292, 62, '#f0384e', '#b3122a');
-  roundRect(ctx, 384, 318, 112, 14, 6, '#15151c');
-  circle(ctx, 440, 325, 9, '#ffd23f');
-  circle(ctx, 440, 214, 33, '#f6cba2');
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.ellipse(440, 238, 34, 28, 0, 0, Math.PI * 2);
-  ctx.fill();
-  circle(ctx, 428, 210, 4, '#15151c');
-  circle(ctx, 452, 210, 4, '#15151c');
-  polygon(ctx, [[404, 192], [478, 192], [492, 122]], '#e2283f');
-  roundRect(ctx, 400, 184, 82, 16, 8, '#ffffff');
-  circle(ctx, 494, 118, 12, '#ffffff');
-
-  // reindeer
+export function sleighSpec() {
   const brown = '#a8672e';
-  [[790, 350, 776, 430], [830, 350, 850, 418], [902, 336, 936, 404], [938, 330, 982, 392]].forEach(
-    ([x1, y1, x2, y2]) => line(ctx, x1, y1, x2, y2, brown, 14)
-  );
-  ctx.fillStyle = brown;
-  ctx.beginPath();
-  ctx.ellipse(860, 312, 94, 44, -0.08, 0, Math.PI * 2);
-  ctx.fill();
-  line(ctx, 930, 288, 980, 232, brown, 30);
-  circle(ctx, 996, 218, 30, brown);
-  circle(ctx, 1020, 226, 12, '#e01616');
-  circle(ctx, 1000, 208, 4, '#15151c');
-  line(ctx, 772, 300, 740, 330, '#f6e7c9', 10);
-  line(ctx, 988, 190, 972, 140, '#e2c08f', 7);
-  line(ctx, 972, 140, 952, 120, '#e2c08f', 6);
-  line(ctx, 972, 140, 998, 118, '#e2c08f', 6);
-  line(ctx, 1004, 192, 1006, 146, '#e2c08f', 7);
-  line(ctx, 1006, 146, 1020, 122, '#e2c08f', 6);
+  return {
+    cw: 1024,
+    ch: 512,
+    parts: [
+      {
+        draw: (c) => {
+          c.strokeStyle = '#ffd23f';
+          c.lineWidth = 9;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(206, 448);
+          c.lineTo(600, 448);
+          c.quadraticCurveTo(668, 448, 668, 396);
+          c.stroke();
+          line(c, 300, 412, 300, 448, '#ffd23f', 7);
+          line(c, 520, 412, 520, 448, '#ffd23f', 7);
+        },
+        from: [-3.4, -2.0, 0],
+      },
+      {
+        draw: (c) => {
+          const g = c.createLinearGradient(0, 290, 0, 420);
+          g.addColorStop(0, '#e2283f');
+          g.addColorStop(1, '#a50f24');
+          c.fillStyle = g;
+          c.beginPath();
+          c.moveTo(214, 300);
+          c.quadraticCurveTo(226, 410, 318, 412);
+          c.lineTo(556, 412);
+          c.quadraticCurveTo(628, 400, 640, 318);
+          c.quadraticCurveTo(540, 340, 440, 322);
+          c.quadraticCurveTo(330, 304, 214, 300);
+          c.fill();
+          line(c, 232, 372, 628, 372, '#ffd23f', 7);
+        },
+        from: [-3.8, 0.4, 0],
+      },
+      {
+        draw: (c) => {
+          sphere(c, 280, 292, 58, '#c4915a', '#8a5c2d');
+          roundRect(c, 252, 224, 56, 46, 6, '#2bb673');
+          roundRect(c, 304, 238, 44, 40, 6, '#3d8bff');
+        },
+        from: [-3.0, 2.4, 1.0],
+      },
+      {
+        draw: (c) => {
+          sphere(c, 440, 292, 62, '#f0384e', '#b3122a');
+          roundRect(c, 384, 318, 112, 14, 6, '#15151c');
+          circle(c, 440, 325, 9, '#ffd23f');
+        },
+        from: [0, -3.0, 0.8],
+      },
+      {
+        draw: (c) => {
+          circle(c, 440, 214, 33, '#f6cba2');
+          ellipse(c, 440, 238, 34, 28, 0, '#ffffff');
+          circle(c, 428, 210, 4, '#15151c');
+          circle(c, 452, 210, 4, '#15151c');
+        },
+        from: [0, 3.0, 0.8],
+      },
+      {
+        draw: (c) => {
+          polygon(c, [[404, 192], [478, 192], [492, 122]], '#e2283f');
+          roundRect(c, 400, 184, 82, 16, 8, '#ffffff');
+          circle(c, 494, 118, 12, '#ffffff');
+        },
+        from: [0, 3.8, 0],
+      },
+      { draw: (c) => line(c, 612, 326, 770, 318, '#ffd23f', 4), from: [0, -1.2, 0] },
+      {
+        draw: (c) => {
+          [[790, 350, 776, 430], [830, 350, 850, 418]].forEach(([x1, y1, x2, y2]) => line(c, x1, y1, x2, y2, brown, 14));
+        },
+        from: [3.6, -2.4, 0],
+      },
+      {
+        draw: (c) => {
+          [[902, 336, 936, 404], [938, 330, 982, 392]].forEach(([x1, y1, x2, y2]) => line(c, x1, y1, x2, y2, brown, 14));
+          ellipse(c, 860, 312, 94, 44, -0.08, brown);
+          line(c, 772, 300, 740, 330, '#f6e7c9', 10);
+        },
+        from: [3.8, 0.6, 0],
+      },
+      {
+        draw: (c) => {
+          line(c, 930, 288, 980, 232, brown, 30);
+          circle(c, 996, 218, 30, brown);
+          circle(c, 1020, 226, 12, '#e01616');
+          circle(c, 1000, 208, 4, '#15151c');
+        },
+        from: [3.4, 2.8, 0.6],
+      },
+      {
+        draw: (c) => {
+          const a = '#e2c08f';
+          line(c, 988, 190, 972, 140, a, 7);
+          line(c, 972, 140, 952, 120, a, 6);
+          line(c, 972, 140, 998, 118, a, 6);
+          line(c, 1004, 192, 1006, 146, a, 7);
+          line(c, 1006, 146, 1020, 122, a, 6);
+        },
+        from: [3.0, 3.6, 0],
+      },
+      {
+        draw: (c) => {
+          c.fillStyle = '#ffd98a';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = 'italic 700 104px Georgia, "Times New Roman", serif';
+          c.fillText('Merry Christmas', 512, 86);
+        },
+        from: [0, 3.6, 0],
+      },
+    ],
+  };
 }

@@ -34,6 +34,11 @@ export class HolidayAudioEngine {
   }
 
   ensureContext() {
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null;
+      this.audioEl = null;
+      this.mediaSource = null;
+    }
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
@@ -108,8 +113,21 @@ export class HolidayAudioEngine {
     noise.start(now);
   }
 
+  // Try to unlock audio (browsers keep it suspended until they allow sound).
+  tryResume() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
   scheduleNextSynthStep() {
     if (!this.isPlaying || this.mode !== 'synth') return;
+    // Wait while the browser still blocks sound, instead of queueing a burst of notes.
+    if (this.ctx && this.ctx.state !== 'running') {
+      this.tryResume();
+      this.schedulerTimer = window.setTimeout(() => this.scheduleNextSynthStep(), 400);
+      return;
+    }
     const [note, beats] = HOLIDAY_MELODY[this.stepIndex % HOLIDAY_MELODY.length];
     const beatMs = 430;
     const durationMs = beats * beatMs;

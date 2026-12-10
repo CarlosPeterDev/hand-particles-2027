@@ -7,7 +7,7 @@ A hand-controlled 3D particle morphing web application powered by **MediaPipe Ha
 - **Trail-to-Shape Swirl Morphing:** Particles originate as a glowing midnight stardust ribbon in `#05070d` space and swirl smoothly into multi-color 3D formations.
 - **Core Holiday Gesture Pack (Finger Count & Fist):**
   - Idle / intro: dots scattered everywhere gather into **Merry Christmas 2027**, then drift as **magic dust**
-  - Point (index finger only): **Wizard Wand** — magic dust everywhere; dots orbit your fingertip, draw circles to cast a spell
+  - Point (index finger only): **Wizard Wand** — a glowing line follows your fingertip through the magic dust; draw circles to cast a spell
   - Thumb only: **Snowman** with carrot nose, scarf, coal buttons & top hat
   - `2` Fingers: **Decorated Christmas Tree** with golden spiral garland, multicolor ornaments & apex star
   - `3` Fingers: **Rudolph Reindeer Bust** with branching antlers & glowing red nose
@@ -45,9 +45,6 @@ Build for production:
 npm run build
 ```
 
-## Keyboard Fallback Controls
+## Controls
 
-- `0`–`9`: Switch formations (`0` Wizard Magic, `1`–`5` Holiday Pack, `S` Sleigh, `6` 2027, `7` Saturn, `8` Galaxy, `9` Heart, `I` Intro)
-- `F`: Fireworks Burst
-- `Space`: Trigger Supernova Burst
-- `M`: Play / Pause Holiday Audio
+Hands only: no buttons, keyboard or touch controls. The camera and the music start by themselves (browsers may keep sound blocked until the first tap or click anywhere on the page).

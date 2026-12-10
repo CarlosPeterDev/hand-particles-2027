@@ -2,13 +2,13 @@
 // Every generator fills Float32Array buffers of length (count * 3) for positions and RGB colors (0..1).
 
 import {
-  sampleDrawing,
-  drawSnowman,
-  drawTree,
-  drawReindeer,
-  drawGift,
-  drawSnowflake,
-  drawSleigh,
+  sampleParts,
+  snowmanSpec,
+  treeSpec,
+  reindeerSpec,
+  giftSpec,
+  snowflakeSpec,
+  sleighSpec,
 } from './artShapes';
 
 export const SHAPE_CATALOG = [
@@ -250,16 +250,13 @@ function generateTrail(count, rand) {
 }
 
 // 1-6. Crisp "particle pictures" drawn on a 2D canvas and sampled into particles.
-function art(draw, count, rand, opts = {}) {
-  return sampleDrawing(draw, { count, rand, ...opts });
-}
-const generateSnowman = (count, rand) => art(drawSnowman, count, rand, { worldH: 3.9, yOffset: -0.3 });
-const generateTree = (count, rand) => art(drawTree, count, rand, { worldH: 4.0, yOffset: -0.3 });
-const generateReindeer = (count, rand) => art(drawReindeer, count, rand, { worldH: 3.9, yOffset: -0.3 });
-const generateGift = (count, rand) => art(drawGift, count, rand, { worldH: 3.7, yOffset: -0.3 });
-const generateSnowflake = (count, rand) => art(drawSnowflake, count, rand, { worldH: 3.7, yOffset: -0.25 });
-const generateSleigh = (count, rand) =>
-  art((ctx, cw) => drawSleigh(ctx, cw), count, rand, { cw: 1024, ch: 512, worldH: 3.1, yOffset: -0.2 });
+const built = (spec, opts) => (count, rand) => sampleParts(spec(), { count, rand, ...opts });
+const generateSnowman = built(snowmanSpec, { targetH: 4.2 });
+const generateTree = built(treeSpec, { targetH: 4.4 });
+const generateReindeer = built(reindeerSpec, { targetH: 4.2 });
+const generateGift = built(giftSpec, { targetH: 3.9 });
+const generateSnowflake = built(snowflakeSpec, { targetH: 4.0 });
+const generateSleigh = built(sleighSpec, { targetH: 3.4, maxW: 6.8 });
 
 // Magic dust: glowing motes scattered across the whole screen (the wizard's playground).
 function generateMagic(count, rand) {

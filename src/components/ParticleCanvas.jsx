@@ -70,6 +70,10 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     morphAge: 0,
     morphSpread: 0.6,
     isMagic: false,
+    assemble: false,
+    targetDelays: null,
+    targetOffsets: null,
+    hist: [],
     wand: 0,
     wx: 0,
     wy: 0,
@@ -165,37 +169,23 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     for (let i = 0; i < count; i++) seeds[i] = Math.random();
     simRef.current.seeds = seeds;
 
-    // Per-particle orbit parameters for the wizard wand (stable randoms from the seed).
+    // Per-particle parameters for the wizard-wand ribbon (stable randoms from the seed).
     const frac = (v) => v - Math.floor(v);
     const orb = {
       bound: new Uint8Array(count),
-      R: new Float32Array(count),
-      W: new Float32Array(count),
-      tilt: new Float32Array(count),
-      phase: new Float32Array(count),
-      cr: new Float32Array(count),
-      cg: new Float32Array(count),
-      cb: new Float32Array(count),
+      U: new Float32Array(count),
+      J1: new Float32Array(count),
+      J2: new Float32Array(count),
+      J3: new Float32Array(count),
     };
-    const magicPalette = [
-      [1.0, 0.82, 0.35],
-      [0.78, 0.55, 1.0],
-      [0.4, 0.9, 1.0],
-      [1.0, 0.96, 0.88],
-    ];
     for (let i = 0; i < count; i++) {
       const sd = seeds[i];
-      orb.bound[i] = frac(sd * 977.13) < 0.5 ? 1 : 0;
-      // Dots settle on a few tilted orbital rings around the fingertip.
-      const ring = Math.floor(frac(sd * 571.7) * 4);
-      orb.R[i] = [0.32, 0.6, 0.95, 1.4][ring] + (frac(sd * 211.1) - 0.5) * 0.1;
-      orb.W[i] = (2.6 - ring * 0.45) + frac(sd * 313.3) * 0.5;
-      orb.tilt[i] = ring * 0.8 + (frac(sd * 131.9) - 0.5) * 0.12;
-      orb.phase[i] = frac(sd * 43.7) * Math.PI * 2;
-      const c = magicPalette[Math.floor(frac(sd * 17.3) * magicPalette.length)];
-      orb.cr[i] = c[0];
-      orb.cg[i] = c[1];
-      orb.cb[i] = c[2];
+      orb.bound[i] = frac(sd * 977.13) < 0.42 ? 1 : 0;
+      // 0 = at the fingertip, 1 = oldest end of the line; denser near the tip.
+      orb.U[i] = Math.pow(frac(sd * 571.7), 1.7);
+      orb.J1[i] = frac(sd * 211.1) - 0.5;
+      orb.J2[i] = frac(sd * 131.9) - 0.5;
+      orb.J3[i] = frac(sd * 43.7) - 0.5;
     }
     simRef.current.orb = orb;
 
@@ -217,6 +207,12 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
 
     simRef.current.targetPositions = new Float32Array(initial.positions);
     simRef.current.targetColors = new Float32Array(initial.colors);
+    simRef.current.targetDelays = new Float32Array(count);
+    simRef.current.targetOffsets = new Float32Array(count * 3);
+    simRef.current.assemble = false;
+    for (let i = 0; i < count; i++) {
+      simRef.current.targetDelays[i] = seeds[i] * simRef.current.morphSpread;
+    }
     simRef.current.velocities = new Float32Array(count * 3);
 
     const geometry = new THREE.BufferGeometry();
@@ -371,6 +367,10 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
         sim.wy += (targetWy - sim.wy) * k;
         tipSpeed = Math.hypot(sim.wx - px0, sim.wy - py0) / Math.max(dt, 0.001);
 
+        // Remember the fingertip path: the glowing line is drawn along it.
+        sim.hist.push(sim.wx, sim.wy);
+        if (sim.hist.length > 180) sim.hist.splice(0, 2);
+
         // Detect "around and around": accumulated angle of the fingertip path.
         sim.path.push(sim.wx, sim.wy);
         if (sim.path.length > 120) sim.path.splice(0, 2);
@@ -409,6 +409,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
         if (sim.spellHold > 0.3 && sim.cooldown === 0) castSpell(sim);
       } else {
         sim.path.length = 0;
+        if (sim.hist.length > 0) sim.hist.splice(0, 6); // the line retracts when the wand leaves
         sim.spell += (0 - sim.spell) * (1 - Math.exp(-dt * 3));
         sim.spellHold = 0;
       }
@@ -446,10 +447,12 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       const colorLerp = 1 - Math.exp(-dt * 4.5);
       const isMagic = sim.isMagic;
       const age = sim.morphAge;
-      const spread = sim.morphSpread;
+      const assemble = sim.assemble;
+      const tDelay = sim.targetDelays;
+      const tOff = sim.targetOffsets;
       const wandW = sim.wand;
-      const spellBoost = 1 + sim.spell * 1.6;
-      const spellTight = 1 - sim.spell * 0.2;
+      const hist = sim.hist;
+      const histN = hist.length / 2;
 
       for (let i = 0; i < count; i++) {
         const i3 = i * 3;
@@ -458,13 +461,18 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
         const pz = posArr[i3 + 2];
         const sd = seedsArr[i];
 
-        // Staggered gathering: each dot starts moving to its place at its own moment.
-        const g = smooth01((age - sd * spread) / 0.7);
-        const dw = isMagic ? 1 : 1 - g;
+        // Each dot (or each built part) starts moving to its place at its own moment.
+        const g = smooth01((age - tDelay[i]) / (assemble ? 0.9 : 0.7));
+        const dw = isMagic ? 1 : assemble ? 0.15 * (1 - g) : 1 - g;
 
         let tx = tPos[i3];
         let ty = tPos[i3 + 1];
         let tz = tPos[i3 + 2];
+        if (assemble && g < 1) {
+          tx += tOff[i3] * (1 - g);
+          ty += tOff[i3 + 1] * (1 - g);
+          tz += tOff[i3 + 2] * (1 - g);
+        }
         if (dw > 0.001) {
           tx += Math.sin(t * 0.35 + sd * 40) * 0.24 * dw;
           ty += Math.cos(t * 0.3 + sd * 55) * 0.2 * dw;
@@ -474,28 +482,31 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
         let cr = tCol[i3];
         let cg = tCol[i3 + 1];
         let cb = tCol[i3 + 2];
-        let k = springK * (0.05 + 0.95 * g);
+        let k = assemble ? springK * (0.55 + 0.45 * g) : springK * (0.05 + 0.95 * g);
         let swirlScale = 1;
 
-        // Wand: most dots orbit "around and around" the fingertip.
-        if (wandW > 0.01 && orbit.bound[i] === 1) {
-          const ang = orbit.phase[i] + t * orbit.W[i] * spellBoost;
-          const rad = orbit.R[i] * spellTight;
-          const ox = Math.cos(ang) * rad;
-          const oy = Math.sin(ang) * rad * 0.45;
-          const ct = Math.cos(orbit.tilt[i]);
-          const st = Math.sin(orbit.tilt[i]);
-          const gx = sim.wx + ox * ct - oy * st;
-          const gy = sim.wy + ox * st + oy * ct;
-          const gz = Math.sin(ang) * rad * 0.4;
-          tx += (gx - tx) * wandW;
-          ty += (gy - ty) * wandW;
-          tz += (gz - tz) * wandW;
-          cr += (orbit.cr[i] * 0.8 - cr) * wandW * 0.9;
-          cg += (orbit.cg[i] * 0.8 - cg) * wandW * 0.9;
-          cb += (orbit.cb[i] * 0.8 - cb) * wandW * 0.9;
-          k *= 1 + 1.8 * wandW;
-          swirlScale = 1 - 0.85 * wandW;
+        // Wand: a glowing line of dots follows the fingertip along its path.
+        if (wandW > 0.01 && orbit.bound[i] === 1 && histN >= 2) {
+          const u = orbit.U[i];
+          const fi = (histN - 1) * (1 - u);
+          const i0 = Math.floor(fi);
+          const fr = fi - i0;
+          const i1 = Math.min(histN - 1, i0 + 1);
+          const hx = hist[i0 * 2] + (hist[i1 * 2] - hist[i0 * 2]) * fr;
+          const hy = hist[i0 * 2 + 1] + (hist[i1 * 2 + 1] - hist[i0 * 2 + 1]) * fr;
+          const width = 0.03 + 0.11 * (1 - u);
+          const shimmer = Math.sin(t * 3 + sd * 30) * 0.015;
+          tx += (hx + orbit.J1[i] * 2 * width + shimmer - tx) * wandW;
+          ty += (hy + orbit.J2[i] * 2 * width - shimmer - ty) * wandW;
+          tz += (orbit.J3[i] * 0.2 - tz) * wandW;
+          // white-gold at the tip fading to cool blue at the tail
+          const m = Math.pow(u, 0.8);
+          const fade = 0.95 - 0.35 * u;
+          cr += ((1.0 - 0.65 * m) * fade - cr) * wandW * 0.9;
+          cg += ((0.96 - 0.21 * m) * fade - cg) * wandW * 0.9;
+          cb += ((0.8 + 0.2 * m) * fade - cb) * wandW * 0.9;
+          k *= 1 + 2.6 * wandW;
+          swirlScale = 1 - 0.9 * wandW;
         }
 
         const dx = tx - px;
@@ -568,6 +579,18 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     sim.isMagic = shapeId === 'magic';
     sim.morphAge = 0;
     sim.morphSpread = shapeId === 'intro2027' ? 3.0 : shapeId === 'magic' ? 1.2 : 0.5;
+    if (next.delays && next.offsets) {
+      // Built figure: every part hovers off to the side, then slides into place one by one.
+      sim.assemble = true;
+      sim.targetDelays.set(next.delays);
+      sim.targetOffsets.set(next.offsets);
+    } else {
+      sim.assemble = false;
+      sim.targetOffsets.fill(0);
+      for (let i = 0; i < sim.count; i++) {
+        sim.targetDelays[i] = sim.seeds[i] * sim.morphSpread;
+      }
+    }
   }, [shapeId, customText, quality]);
 
   return (

@@ -1,30 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RotateCw } from 'lucide-react';
 import ParticleCanvas from './components/ParticleCanvas';
-import HudControls from './components/HudControls';
 import { HandTrackerService } from './utils/handTracker';
 import { HolidayAudioEngine } from './utils/audioEngine';
-import { SHAPE_CATALOG } from './utils/shapes';
 
 function friendlyCameraError(err) {
   switch (err?.name) {
     case 'NotAllowedError':
     case 'SecurityError':
-      return 'Camera permission is blocked. Allow camera access for this site, then tap Cam Off to retry.';
+      return 'Camera permission is blocked. Allow camera access for this site, then reload the page.';
     case 'NotFoundError':
     case 'OverconstrainedError':
       return 'No camera was found on this device.';
     case 'NotReadableError':
     case 'AbortError':
-      return 'The camera is busy or in use by another app. Close it, then tap Cam Off to retry.';
+      return 'The camera is busy or in use by another app. Close it, then reload the page.';
     default:
-      return err?.message || 'Could not start the camera. Tap Cam Off to retry.';
+      return err?.message || 'Could not start the camera. Reload the page to try again.';
   }
 }
 
 export default function App() {
   const [activeShape, setActiveShape] = useState('intro2027');
-  const [quality, setQuality] = useState(() =>
+  const [quality] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
       ? 'low'
       : 'normal'
@@ -32,28 +29,8 @@ export default function App() {
   const [burstSignal, setBurstSignal] = useState(0);
 
   const [cameraActive, setCameraActive] = useState(false);
-  const [isLoadingCamera, setIsLoadingCamera] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
-  const [audioPlaying, setAudioPlaying] = useState(false);
-  const [audioMuted, setAudioMuted] = useState(false);
-  const [audioVolume, setAudioVolume] = useState(0.55);
-  const [audioMode, setAudioMode] = useState('synth');
-
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState(null);
-
-  const [isPortraitPhone, setIsPortraitPhone] = useState(false);
-  const [dismissedPortrait, setDismissedPortrait] = useState(false);
-
-  const [handStats, setHandStats] = useState({
-    handCount: 0,
-    fingersUp: 0,
-    pinchFactor: 1,
-    twoHandScale: 1,
-  });
-
-  const canvasRef = useRef(null);
   const videoRef = useRef(null);
   const mountedRef = useRef(false);
   const startingRef = useRef(false);
@@ -80,60 +57,15 @@ export default function App() {
     burstTriggered: false,
   });
 
-  if (import.meta.env.DEV) window.__hand = handStateRef; // test hook (dev server only)
+  if (import.meta.env.DEV) {
+    // test hooks (dev server only)
+    window.__hand = handStateRef;
+    window.__setShape = setActiveShape;
+  }
 
   if (!audioRef.current) {
     audioRef.current = new HolidayAudioEngine();
   }
-
-  useEffect(() => {
-    const checkOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 768;
-      setIsPortraitPhone(portrait);
-    };
-    checkOrientation();
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
-    return () => {
-      window.removeEventListener('resize', checkOrientation);
-      window.removeEventListener('orientationchange', checkOrientation);
-    };
-  }, []);
-
-  useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    const onBeforeInstall = (e) => {
-      e.preventDefault();
-      setInstallPrompt(e);
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-    };
-  }, []);
-
-  const handleToggleFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore if fullscreen is unsupported
-    }
-  }, []);
-
-  const handleInstallApp = useCallback(async () => {
-    if (!installPrompt) return;
-    installPrompt.prompt();
-    await installPrompt.userChoice.catch(() => {});
-    setInstallPrompt(null);
-  }, [installPrompt]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -161,14 +93,12 @@ export default function App() {
     }
     setCameraActive(false);
     handStateRef.current.handCount = 0;
-    setHandStats({ handCount: 0, fingersUp: 0, pinchFactor: 1, twoHandScale: 1 });
   }, []);
 
   const startCamera = useCallback(async () => {
     if (startingRef.current) return;
     startingRef.current = true;
     setCameraError('');
-    setIsLoadingCamera(true);
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error('Camera API is unavailable in this browser. Please open the site over HTTPS.');
@@ -198,7 +128,7 @@ export default function App() {
         await trackerRef.current.init();
       } catch {
         throw new Error(
-          'Could not load the hand-tracking engine. Check your connection, then tap Cam Off to retry.'
+          'Could not load the hand-tracking engine. Check your connection, then reload the page.'
         );
       }
 
@@ -213,7 +143,6 @@ export default function App() {
       stopCamera();
     } finally {
       startingRef.current = false;
-      setIsLoadingCamera(false);
     }
   }, [stopCamera]);
 
@@ -237,7 +166,6 @@ export default function App() {
   useEffect(() => {
     if (!cameraActive) return;
     let rafId = 0;
-    let lastUiSync = 0;
     let gotFrame = false;
     const startedAt = performance.now();
 
@@ -249,7 +177,7 @@ export default function App() {
 
       if (tracker.failed) {
         setCameraError(
-          `${tracker.lastError || 'Hand tracking stopped working.'} Tap Cam Off to retry.`
+          `${tracker.lastError || 'Hand tracking stopped working.'} Reload the page to try again.`
         );
         stopCamera();
         return;
@@ -258,7 +186,7 @@ export default function App() {
       const res = tracker.detect(video, now);
       if (!res) {
         if (!gotFrame && now - startedAt > 10000) {
-          setCameraError('The camera is on but no video frames are arriving. Tap Cam Off to retry.');
+          setCameraError('The camera is on but no video frames are arriving. Reload the page to try again.');
           stopCamera();
         }
         return;
@@ -280,93 +208,34 @@ export default function App() {
       if (res.burstTriggered) {
         setBurstSignal((n) => n + 1);
       }
-
-      if (now - lastUiSync > 140) {
-        lastUiSync = now;
-        setHandStats({
-          handCount: res.handCount,
-          fingersUp: res.fingersUp,
-          pinchFactor: res.pinchFactor,
-          twoHandScale: res.twoHandScale,
-        });
-      }
     };
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
   }, [cameraActive, stopCamera]);
 
-  const handleToggleAudioPlay = useCallback(async () => {
-    const eng = audioRef.current;
-    if (audioPlaying) {
-      eng.pause();
-      setAudioPlaying(false);
-    } else {
-      const actualMode = await eng.play();
-      setAudioMode(actualMode);
-      setAudioPlaying(true);
-    }
-  }, [audioPlaying]);
-
-  const handleToggleAudioMute = useCallback(() => {
-    const next = !audioMuted;
-    audioRef.current.setMuted(next);
-    setAudioMuted(next);
-  }, [audioMuted]);
-
-  const handleChangeAudioVolume = useCallback((vol) => {
-    audioRef.current.setVolume(vol);
-    setAudioVolume(vol);
-  }, []);
-
-  const handleChangeAudioMode = useCallback(async (mode) => {
-    const actual = await audioRef.current.setMode(mode);
-    setAudioMode(actual);
-  }, []);
-
-  // Keyboard fallback / testing: 0 magic, 1-5 holiday pack, S sleigh, 6-9 extras, F fireworks.
+  // Music plays by itself (no controls). Browsers keep sound blocked until they allow it,
+  // so keep trying quietly; the melody starts the moment sound is permitted.
   useEffect(() => {
-    const keyMap = {
-      0: 'magic',
-      1: 'snowman',
-      2: 'tree',
-      3: 'reindeer',
-      4: 'gift',
-      5: 'snowflake',
-      s: 'sleigh',
-      6: 'year2027',
-      7: 'saturn',
-      8: 'galaxy',
-      9: 'heart',
-      f: 'fireworks',
-      i: 'intro2027',
+    const eng = audioRef.current;
+    eng.play();
+    const unlock = () => eng.tryResume();
+    const events = ['pointerdown', 'touchstart', 'keydown', 'click'];
+    events.forEach((e) => window.addEventListener(e, unlock, { passive: true }));
+    const timer = window.setInterval(unlock, 1000);
+    return () => {
+      events.forEach((e) => window.removeEventListener(e, unlock));
+      window.clearInterval(timer);
     };
-    const onKey = (e) => {
-      if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-      const k = e.key.toLowerCase();
-      if (k === ' ') {
-        e.preventDefault();
-        setBurstSignal((n) => n + 1);
-      } else if (k === 'm') {
-        handleToggleAudioPlay();
-      } else if (keyMap[k]) {
-        introDoneRef.current = true;
-        setActiveShape(keyMap[k]);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [handleToggleAudioPlay]);
+  }, []);
 
-  const handleSnapPng = useCallback(() => {
-    const meta = SHAPE_CATALOG.find((s) => s.id === activeShape);
-    canvasRef.current?.capturePng(meta?.name || activeShape);
-  }, [activeShape]);
+  useEffect(() => {
+    if (cameraActive) audioRef.current.tryResume();
+  }, [cameraActive]);
 
   return (
     <main className="relative w-[100dvw] h-[100dvh] overflow-hidden bg-[#05070d]">
       <ParticleCanvas
-        ref={canvasRef}
         shapeId={activeShape}
         customText="MERRY CHRISTMAS 2027"
         quality={quality}
@@ -385,49 +254,9 @@ export default function App() {
         className="fixed top-0 left-0 w-40 h-24 opacity-0 pointer-events-none -z-10"
       />
 
-      <HudControls
-        activeShape={activeShape}
-        quality={quality}
-        onChangeQuality={setQuality}
-        cameraActive={cameraActive}
-        cameraLoading={isLoadingCamera}
-        cameraError={cameraError}
-        onToggleCamera={() => (cameraActive ? stopCamera() : startCamera())}
-        handStats={handStats}
-        audioPlaying={audioPlaying}
-        audioMuted={audioMuted}
-        audioVolume={audioVolume}
-        audioMode={audioMode}
-        onToggleAudioPlay={handleToggleAudioPlay}
-        onToggleAudioMute={handleToggleAudioMute}
-        onChangeAudioVolume={handleChangeAudioVolume}
-        onChangeAudioMode={handleChangeAudioMode}
-        onSnapPng={handleSnapPng}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={handleToggleFullscreen}
-        canInstallApp={Boolean(installPrompt)}
-        onInstallApp={handleInstallApp}
-      />
-
-
-      {isPortraitPhone && !dismissedPortrait && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#05070d]/90 backdrop-blur-xl text-center">
-          <div className="max-w-xs rounded-3xl border border-white/15 bg-slate-900/90 p-6 shadow-2xl">
-            <RotateCw className="w-10 h-10 text-amber-300 mx-auto mb-3 animate-spin" style={{ animationDuration: '6s' }} />
-            <h2 className="font-display text-lg font-bold text-white">
-              Rotate to Landscape
-            </h2>
-            <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-              For wide 3D particle framing and comfortable hand tracking, rotate your phone to landscape mode.
-            </p>
-            <button
-              type="button"
-              onClick={() => setDismissedPortrait(true)}
-              className="mt-4 w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition"
-            >
-              Continue Anyway
-            </button>
-          </div>
+      {cameraError && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-10 max-w-[80vw] text-center text-sm text-rose-300/90">
+          {cameraError}
         </div>
       )}
     </main>
