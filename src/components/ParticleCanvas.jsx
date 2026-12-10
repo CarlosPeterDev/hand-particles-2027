@@ -40,10 +40,10 @@ const FRAGMENT_SHADER = /* glsl */ `
     float d = length(uv);
     if (d > 0.5) discard;
 
-    float core = exp(-d * d * 24.0);
-    float halo = exp(-d * d * 7.0) * 0.55;
+    float core = exp(-d * d * 30.0);
+    float halo = exp(-d * d * 9.0) * 0.4;
     float intensity = core + halo;
-    vec3 finalColor = vColor * (0.85 + core * 0.75);
+    vec3 finalColor = vColor * (0.72 + core * 0.45);
     gl_FragColor = vec4(finalColor, intensity * vAlpha);
   }
 `;
@@ -66,10 +66,21 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     burstEnergy: 0,
     smoothX: 0,
     smoothY: 0,
-    smoothZ: 0,
-    smoothScale: 1,
-    smoothRoll: 0,
     trailCursor: 0,
+    morphAge: 0,
+    morphSpread: 0.6,
+    isMagic: false,
+    wand: 0,
+    wx: 0,
+    wy: 0,
+    prevWx: 0,
+    prevWy: 0,
+    spell: 0,
+    spellHold: 0,
+    cooldown: 0,
+    flash: 0,
+    path: [],
+    seeds: null,
   });
 
   useImperativeHandle(ref, () => ({
@@ -152,6 +163,57 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     const currentColors = new Float32Array(initial.colors);
     const seeds = new Float32Array(count);
     for (let i = 0; i < count; i++) seeds[i] = Math.random();
+    simRef.current.seeds = seeds;
+
+    // Per-particle orbit parameters for the wizard wand (stable randoms from the seed).
+    const frac = (v) => v - Math.floor(v);
+    const orb = {
+      bound: new Uint8Array(count),
+      R: new Float32Array(count),
+      W: new Float32Array(count),
+      tilt: new Float32Array(count),
+      phase: new Float32Array(count),
+      cr: new Float32Array(count),
+      cg: new Float32Array(count),
+      cb: new Float32Array(count),
+    };
+    const magicPalette = [
+      [1.0, 0.82, 0.35],
+      [0.78, 0.55, 1.0],
+      [0.4, 0.9, 1.0],
+      [1.0, 0.96, 0.88],
+    ];
+    for (let i = 0; i < count; i++) {
+      const sd = seeds[i];
+      orb.bound[i] = frac(sd * 977.13) < 0.5 ? 1 : 0;
+      // Dots settle on a few tilted orbital rings around the fingertip.
+      const ring = Math.floor(frac(sd * 571.7) * 4);
+      orb.R[i] = [0.32, 0.6, 0.95, 1.4][ring] + (frac(sd * 211.1) - 0.5) * 0.1;
+      orb.W[i] = (2.6 - ring * 0.45) + frac(sd * 313.3) * 0.5;
+      orb.tilt[i] = ring * 0.8 + (frac(sd * 131.9) - 0.5) * 0.12;
+      orb.phase[i] = frac(sd * 43.7) * Math.PI * 2;
+      const c = magicPalette[Math.floor(frac(sd * 17.3) * magicPalette.length)];
+      orb.cr[i] = c[0];
+      orb.cg[i] = c[1];
+      orb.cb[i] = c[2];
+    }
+    simRef.current.orb = orb;
+
+    // Intro: every dot starts scattered across the screen, then gathers into the text.
+    if (shapeId === 'intro2027') {
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        currentPositions[i3] = (Math.random() - 0.5) * 13;
+        currentPositions[i3 + 1] = (Math.random() - 0.5) * 7.2;
+        currentPositions[i3 + 2] = (Math.random() - 0.5) * 4 - 0.4;
+        currentColors[i3] = 0.5;
+        currentColors[i3 + 1] = 0.55;
+        currentColors[i3 + 2] = 0.75;
+      }
+      simRef.current.morphSpread = 3.0;
+    }
+    simRef.current.isMagic = shapeId === 'magic';
+    simRef.current.morphAge = 0;
 
     simRef.current.targetPositions = new Float32Array(initial.positions);
     simRef.current.targetColors = new Float32Array(initial.colors);
@@ -231,6 +293,32 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     let animId = 0;
     let lastTime = performance.now();
 
+    const smooth01 = (v) => {
+      const c = Math.min(1, Math.max(0, v));
+      return c * c * (3 - 2 * c);
+    };
+
+    const castSpell = (sim) => {
+      const posA = geometry.attributes.position.array;
+      const vel = sim.velocities;
+      for (let i = 0; i < sim.count; i++) {
+        const i3 = i * 3;
+        const dx = posA[i3] - sim.wx;
+        const dy = posA[i3 + 1] - sim.wy;
+        const dz = posA[i3 + 2];
+        const len = Math.max(0.12, Math.hypot(dx, dy, dz));
+        const kick = 2.6 + sim.seeds[i] * 4.2;
+        vel[i3] += (dx / len) * kick;
+        vel[i3 + 1] += (dy / len) * kick;
+        vel[i3 + 2] += (dz / len) * kick;
+      }
+      sim.flash = 1;
+      sim.cooldown = 1.4;
+      sim.spellHold = 0;
+      sim.spell = 0;
+      sim.path.length = 0;
+    };
+
     const animate = (now) => {
       animId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -240,28 +328,90 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       const sim = simRef.current;
       const hand = handStateRef.current;
       const audio = audioEngine ? audioEngine.getEnergy() : { bass: 0, overall: 0 };
+      const seedsArr = sim.seeds;
+      const orbit = sim.orb;
 
       sim.swirlBoost = Math.max(0, sim.swirlBoost - dt * 1.15);
       sim.burstEnergy = Math.max(0, sim.burstEnergy - dt * 1.4);
+      sim.flash = Math.max(0, sim.flash - dt * 1.6);
+      sim.cooldown = Math.max(0, sim.cooldown - dt);
+      sim.morphAge += dt;
 
       if (hand && hand.burstTriggered) {
         applyBurstShockwave();
       }
 
       const hasHand = hand && hand.handCount > 0;
-      const targetX = hasHand ? hand.offsetX : 0;
-      const targetY = hasHand ? hand.offsetY : 0;
-      const targetZ = hasHand ? hand.depthZ : 0;
-      const targetScale = hasHand ? hand.pinchFactor * (hand.twoHandScale || 1) : 1.0;
-      const targetRoll = hasHand ? -hand.roll * 0.55 : 0;
       const handVel = hasHand ? hand.velocity : 0;
 
-      const lerpFactor = 1 - Math.exp(-dt * 8.5);
-      sim.smoothX += (targetX - sim.smoothX) * lerpFactor;
-      sim.smoothY += (targetY - sim.smoothY) * lerpFactor;
-      sim.smoothZ += (targetZ - sim.smoothZ) * lerpFactor;
-      sim.smoothScale += (targetScale - sim.smoothScale) * lerpFactor;
-      sim.smoothRoll += (targetRoll - sim.smoothRoll) * lerpFactor;
+      // Figures stay upright and the same size; they only drift gently toward the hand.
+      const lerpFactor = 1 - Math.exp(-dt * 6);
+      sim.smoothX += ((hasHand ? hand.offsetX : 0) - sim.smoothX) * lerpFactor;
+      sim.smoothY += ((hasHand ? hand.offsetY : 0) - sim.smoothY) * lerpFactor;
+
+      // ---- Wizard wand: the pointing fingertip in world space ----
+      const halfH = camera.position.z * Math.tan((camera.fov * Math.PI) / 360);
+      const halfW = halfH * camera.aspect;
+      const wandOn = sim.isMagic && hasHand && hand.gestureKey === 'wand';
+      sim.wand += ((wandOn ? 1 : 0) - sim.wand) * (1 - Math.exp(-dt * (wandOn ? 6 : 2.5)));
+      let tipSpeed = 0;
+      if (wandOn) {
+        const nx = Math.min(1, Math.max(0, 0.5 + (hand.tipNX - 0.5) * 1.5));
+        const ny = Math.min(1, Math.max(0, 0.5 + (hand.tipNY - 0.5) * 1.5));
+        const targetWx = (nx - 0.5) * 2 * halfW;
+        const targetWy = (0.5 - ny) * 2 * halfH;
+        if (sim.wand < 0.08 && sim.path.length === 0) {
+          sim.wx = targetWx;
+          sim.wy = targetWy;
+        }
+        const k = 1 - Math.exp(-dt * 16);
+        const px0 = sim.wx;
+        const py0 = sim.wy;
+        sim.wx += (targetWx - sim.wx) * k;
+        sim.wy += (targetWy - sim.wy) * k;
+        tipSpeed = Math.hypot(sim.wx - px0, sim.wy - py0) / Math.max(dt, 0.001);
+
+        // Detect "around and around": accumulated angle of the fingertip path.
+        sim.path.push(sim.wx, sim.wy);
+        if (sim.path.length > 120) sim.path.splice(0, 2);
+        let spinTarget = 0;
+        const n = sim.path.length / 2;
+        if (n >= 24) {
+          let cx = 0;
+          let cy = 0;
+          for (let j = 0; j < n; j++) {
+            cx += sim.path[j * 2];
+            cy += sim.path[j * 2 + 1];
+          }
+          cx /= n;
+          cy /= n;
+          let total = 0;
+          let meanR = 0;
+          let prevA = Math.atan2(sim.path[1] - cy, sim.path[0] - cx);
+          for (let j = 0; j < n; j++) {
+            const ax = sim.path[j * 2] - cx;
+            const ay = sim.path[j * 2 + 1] - cy;
+            meanR += Math.hypot(ax, ay);
+            const a = Math.atan2(ay, ax);
+            let d = a - prevA;
+            if (d > Math.PI) d -= Math.PI * 2;
+            if (d < -Math.PI) d += Math.PI * 2;
+            total += d;
+            prevA = a;
+          }
+          meanR /= n;
+          if (meanR > 0.2 && meanR < 2.6) {
+            spinTarget = Math.min(1, Math.abs(total) / (Math.PI * 2 * 0.85));
+          }
+        }
+        sim.spell += (spinTarget - sim.spell) * (1 - Math.exp(-dt * 4));
+        sim.spellHold = sim.spell > 0.8 ? sim.spellHold + dt : 0;
+        if (sim.spellHold > 0.3 && sim.cooldown === 0) castSpell(sim);
+      } else {
+        sim.path.length = 0;
+        sim.spell += (0 - sim.spell) * (1 - Math.exp(-dt * 3));
+        sim.spellHold = 0;
+      }
 
       const posAttr = geometry.attributes.position;
       const colAttr = geometry.attributes.aColor;
@@ -271,79 +421,121 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
       const tCol = sim.targetColors;
       const vel = sim.velocities;
 
-      if (hasHand && hand.fingersUp === 1 && hand.velocity > 0.06) {
-        const emitCount = Math.min(90, Math.floor(count * 0.015));
-        const localTipX = hand.indexTipX - sim.smoothX;
-        const localTipY = hand.indexTipY - sim.smoothY;
+      // Sparkle trail: dust is thrown off the wand tip while it moves.
+      if (wandOn && tipSpeed > 0.5) {
+        const emitCount = Math.min(140, 6 + Math.floor(tipSpeed * dt * 90));
         for (let e = 0; e < emitCount; e++) {
           const idx = (sim.trailCursor + e) % count;
           const i3 = idx * 3;
-          posArr[i3] = localTipX + (Math.random() - 0.5) * 0.16;
-          posArr[i3 + 1] = localTipY + (Math.random() - 0.5) * 0.16;
-          posArr[i3 + 2] = (Math.random() - 0.5) * 0.22;
-          vel[i3] = (Math.random() - 0.5) * 0.6;
-          vel[i3 + 1] = (Math.random() - 0.5) * 0.6;
-          vel[i3 + 2] = (Math.random() - 0.5) * 0.6;
+          posArr[i3] = sim.wx + (Math.random() - 0.5) * 0.12;
+          posArr[i3 + 1] = sim.wy + (Math.random() - 0.5) * 0.12;
+          posArr[i3 + 2] = (Math.random() - 0.5) * 0.3;
+          vel[i3] = (Math.random() - 0.5) * 1.4;
+          vel[i3 + 1] = (Math.random() - 0.5) * 1.4 - 0.4;
+          vel[i3 + 2] = (Math.random() - 0.5) * 1.0;
           colArr[i3] = 1.0;
-          colArr[i3 + 1] = 0.88;
-          colArr[i3 + 2] = 0.35;
+          colArr[i3 + 1] = 0.9;
+          colArr[i3 + 2] = 0.5;
         }
         sim.trailCursor = (sim.trailCursor + emitCount) % count;
       }
 
-      const swirlForce = 2.4 * sim.swirlBoost + handVel * 1.35 + audio.bass * 0.85;
+      const swirlForce = 2.4 * sim.swirlBoost + handVel * 0.35 + audio.bass * 0.5;
       const springK = 5.4;
       const damping = Math.exp(-dt * 5.2);
       const colorLerp = 1 - Math.exp(-dt * 4.5);
+      const isMagic = sim.isMagic;
+      const age = sim.morphAge;
+      const spread = sim.morphSpread;
+      const wandW = sim.wand;
+      const spellBoost = 1 + sim.spell * 1.6;
+      const spellTight = 1 - sim.spell * 0.2;
 
       for (let i = 0; i < count; i++) {
         const i3 = i * 3;
         const px = posArr[i3];
         const py = posArr[i3 + 1];
         const pz = posArr[i3 + 2];
+        const sd = seedsArr[i];
 
-        const tx = tPos[i3];
-        const ty = tPos[i3 + 1];
-        const tz = tPos[i3 + 2];
+        // Staggered gathering: each dot starts moving to its place at its own moment.
+        const g = smooth01((age - sd * spread) / 0.7);
+        const dw = isMagic ? 1 : 1 - g;
+
+        let tx = tPos[i3];
+        let ty = tPos[i3 + 1];
+        let tz = tPos[i3 + 2];
+        if (dw > 0.001) {
+          tx += Math.sin(t * 0.35 + sd * 40) * 0.24 * dw;
+          ty += Math.cos(t * 0.3 + sd * 55) * 0.2 * dw;
+          tz += Math.sin(t * 0.25 + sd * 23) * 0.22 * dw;
+        }
+
+        let cr = tCol[i3];
+        let cg = tCol[i3 + 1];
+        let cb = tCol[i3 + 2];
+        let k = springK * (0.05 + 0.95 * g);
+        let swirlScale = 1;
+
+        // Wand: most dots orbit "around and around" the fingertip.
+        if (wandW > 0.01 && orbit.bound[i] === 1) {
+          const ang = orbit.phase[i] + t * orbit.W[i] * spellBoost;
+          const rad = orbit.R[i] * spellTight;
+          const ox = Math.cos(ang) * rad;
+          const oy = Math.sin(ang) * rad * 0.45;
+          const ct = Math.cos(orbit.tilt[i]);
+          const st = Math.sin(orbit.tilt[i]);
+          const gx = sim.wx + ox * ct - oy * st;
+          const gy = sim.wy + ox * st + oy * ct;
+          const gz = Math.sin(ang) * rad * 0.4;
+          tx += (gx - tx) * wandW;
+          ty += (gy - ty) * wandW;
+          tz += (gz - tz) * wandW;
+          cr += (orbit.cr[i] * 0.8 - cr) * wandW * 0.9;
+          cg += (orbit.cg[i] * 0.8 - cg) * wandW * 0.9;
+          cb += (orbit.cb[i] * 0.8 - cb) * wandW * 0.9;
+          k *= 1 + 1.8 * wandW;
+          swirlScale = 1 - 0.85 * wandW;
+        }
 
         const dx = tx - px;
         const dy = ty - py;
         const dz = tz - pz;
         const dist = Math.hypot(dx, dy, dz);
 
-        const swirl = swirlForce + Math.min(2.2, dist * 0.85);
+        const swirl = (swirlForce + Math.min(2.2, dist * 0.85)) * swirlScale;
         const sx = -dz * swirl * 0.65;
-        const sy = Math.sin(t * 1.8 + i * 0.01) * 0.12;
+        const sy = Math.sin(t * 1.8 + i * 0.01) * 0.08;
         const sz = dx * swirl * 0.65;
 
-        vel[i3] = (vel[i3] + (dx * springK + sx) * dt) * damping;
-        vel[i3 + 1] = (vel[i3 + 1] + (dy * springK + sy) * dt) * damping;
-        vel[i3 + 2] = (vel[i3 + 2] + (dz * springK + sz) * dt) * damping;
+        vel[i3] = (vel[i3] + (dx * k + sx) * dt) * damping;
+        vel[i3 + 1] = (vel[i3 + 1] + (dy * k + sy) * dt) * damping;
+        vel[i3 + 2] = (vel[i3 + 2] + (dz * k + sz) * dt) * damping;
 
         posArr[i3] = px + vel[i3] * dt * 3.1;
         posArr[i3 + 1] = py + vel[i3 + 1] * dt * 3.1;
         posArr[i3 + 2] = pz + vel[i3 + 2] * dt * 3.1;
 
-        colArr[i3] += (tCol[i3] - colArr[i3]) * colorLerp;
-        colArr[i3 + 1] += (tCol[i3 + 1] - colArr[i3 + 1]) * colorLerp;
-        colArr[i3 + 2] += (tCol[i3 + 2] - colArr[i3 + 2]) * colorLerp;
+        colArr[i3] += (cr - colArr[i3]) * colorLerp;
+        colArr[i3 + 1] += (cg - colArr[i3 + 1]) * colorLerp;
+        colArr[i3 + 2] += (cb - colArr[i3 + 2]) * colorLerp;
       }
 
       posAttr.needsUpdate = true;
       colAttr.needsUpdate = true;
 
-      const audioScale = 1 + audio.bass * 0.08;
-      points.position.set(sim.smoothX, sim.smoothY, sim.smoothZ);
-      points.scale.setScalar(sim.smoothScale * audioScale);
-      points.rotation.y = hasHand
-        ? sim.smoothX * 0.22 + Math.sin(t * 0.6) * 0.14
-        : Math.sin(t * 0.45) * 0.12;
-      points.rotation.x = hasHand ? -sim.smoothY * 0.14 : Math.sin(t * 0.35) * 0.06;
-      points.rotation.z = sim.smoothRoll;
+      // No rotation, no zoom: fixed orientation and scale.
+      if (isMagic) {
+        points.position.set(0, 0, 0);
+      } else {
+        points.position.set(sim.smoothX * 0.35, sim.smoothY * 0.35 + Math.sin(t * 0.9) * 0.04, 0);
+      }
+      points.scale.setScalar(1);
+      points.rotation.set(0, 0, 0);
 
       material.uniforms.uTime.value = t;
       material.uniforms.uAudio.value = audio.overall;
-      material.uniforms.uBurst.value = sim.burstEnergy;
+      material.uniforms.uBurst.value = Math.max(sim.burstEnergy, sim.flash * 0.8);
 
       bgMat.uniforms.uTime.value = t * 0.5;
       bgMat.uniforms.uAudio.value = audio.overall * 0.3;
@@ -351,6 +543,7 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
 
       renderer.render(scene, camera);
     };
+
 
     animId = requestAnimationFrame(animate);
 
@@ -372,6 +565,9 @@ const ParticleCanvas = forwardRef(function ParticleCanvas(
     sim.targetPositions.set(next.positions);
     sim.targetColors.set(next.colors);
     sim.swirlBoost = 1.0;
+    sim.isMagic = shapeId === 'magic';
+    sim.morphAge = 0;
+    sim.morphSpread = shapeId === 'intro2027' ? 3.0 : shapeId === 'magic' ? 1.2 : 0.5;
   }, [shapeId, customText, quality]);
 
   return (

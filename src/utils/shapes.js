@@ -1,6 +1,16 @@
 // Procedural 3D Particle Formation Generators for Hand Particles 2027
 // Every generator fills Float32Array buffers of length (count * 3) for positions and RGB colors (0..1).
 
+import {
+  sampleDrawing,
+  drawSnowman,
+  drawTree,
+  drawReindeer,
+  drawGift,
+  drawSnowflake,
+  drawSleigh,
+} from './artShapes';
+
 export const SHAPE_CATALOG = [
   {
     id: 'intro2027',
@@ -11,6 +21,14 @@ export const SHAPE_CATALOG = [
     description: 'Glowing 3D particle dots spelling Merry Christmas 2027',
   },
   // Core Holiday Pack (Finger-Count & Gesture Mapped)
+  {
+    id: 'magic',
+    name: 'Wizard Magic',
+    pack: 'holiday',
+    gesture: 'Point with index finger',
+    badge: '🪄',
+    description: 'Magic dust everywhere; your pointing finger is a wand the dots orbit around',
+  },
   {
     id: 'trail',
     name: 'Midnight Trail',
@@ -23,7 +41,7 @@ export const SHAPE_CATALOG = [
     id: 'snowman',
     name: 'Snowman',
     pack: 'holiday',
-    gesture: '1 Finger (Index)',
+    gesture: 'Thumb out (1 finger)',
     badge: '1',
     description: 'Snowman with carrot nose, scarf, buttons, and top hat',
   },
@@ -231,456 +249,42 @@ function generateTrail(count, rand) {
   return { positions: pos, colors: col };
 }
 
-// 1. Snowman (1 Finger)
-function generateSnowman(count, rand) {
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.38) {
-      // Bottom sphere
-      const [x, y, z] = sampleSphereSurface(rand, 0, -1.15, 0, 1.05, 0.14);
-      const shade = 0.85 + 0.15 * ((y + 2.2) / 2.1);
-      setPoint(pos, col, i, x, y, z, 0.88 * shade, 0.94 * shade, 1.0);
-    } else if (p < 0.66) {
-      // Middle torso
-      const [x, y, z] = sampleSphereSurface(rand, 0, 0.22, 0, 0.76, 0.14);
-      setPoint(pos, col, i, x, y, z, 0.92, 0.96, 1.0);
-    } else if (p < 0.84) {
-      // Head
-      const [x, y, z] = sampleSphereSurface(rand, 0, 1.24, 0, 0.52, 0.12);
-      setPoint(pos, col, i, x, y, z, 0.95, 0.98, 1.0);
-    } else if (p < 0.885) {
-      // Carrot nose cone pointing +Z
-      const t = rand();
-      const nr = (1 - t) * 0.11;
-      const a = rand() * Math.PI * 2;
-      const x = Math.cos(a) * nr;
-      const y = 1.23 + Math.sin(a) * nr;
-      const z = 0.48 + t * 0.56;
-      setPoint(pos, col, i, x, y, z, 1.0, 0.44 + 0.15 * (1 - t), 0.06);
-    } else if (p < 0.935) {
-      // Crimson + gold scarf around neck (y ~ 0.76)
-      const a = rand() * Math.PI * 2;
-      const r = 0.53 + rand() * 0.12;
-      const isTail = rand() < 0.25;
-      if (isTail) {
-        const ty = 0.72 - rand() * 0.65;
-        const x = 0.36 + (rand() - 0.5) * 0.18;
-        const z = 0.42 + (rand() - 0.5) * 0.1;
-        setPoint(pos, col, i, x, ty, z, 0.95, 0.15, 0.22);
-      } else {
-        const y = 0.76 + (rand() - 0.5) * 0.16;
-        const stripe = Math.sin(a * 6) > 0.4;
-        setPoint(
-          pos,
-          col,
-          i,
-          Math.cos(a) * r,
-          y,
-          Math.sin(a) * r,
-          stripe ? 1.0 : 0.92,
-          stripe ? 0.82 : 0.14,
-          stripe ? 0.22 : 0.22
-        );
-      }
-    } else if (p < 0.975) {
-      // Top hat (brim + crown + gold band)
-      const part = rand();
-      if (part < 0.45) {
-        const a = rand() * Math.PI * 2;
-        const r = Math.sqrt(rand()) * 0.72;
-        setPoint(pos, col, i, Math.cos(a) * r, 1.66 + (rand() - 0.5) * 0.05, Math.sin(a) * r, 0.16, 0.18, 0.25);
-      } else {
-        const h = rand();
-        const a = rand() * Math.PI * 2;
-        const r = 0.42 + (rand() - 0.5) * 0.03;
-        const y = 1.68 + h * 0.55;
-        const isBand = h < 0.22;
-        setPoint(
-          pos,
-          col,
-          i,
-          Math.cos(a) * r,
-          y,
-          Math.sin(a) * r,
-          isBand ? 0.98 : 0.18,
-          isBand ? 0.76 : 0.2,
-          isBand ? 0.18 : 0.28
-        );
-      }
-    } else {
-      // Eyes & 3 coal buttons
-      const k = Math.floor(rand() * 5);
-      if (k === 0) {
-        const [x, y, z] = sampleSphereSurface(rand, -0.18, 1.37, 0.46, 0.055, 0.3);
-        setPoint(pos, col, i, x, y, z, 0.12, 0.14, 0.22);
-      } else if (k === 1) {
-        const [x, y, z] = sampleSphereSurface(rand, 0.18, 1.37, 0.46, 0.055, 0.3);
-        setPoint(pos, col, i, x, y, z, 0.12, 0.14, 0.22);
-      } else {
-        const by = [0.46, 0.22, -0.02][k - 2];
-        const bz = Math.sqrt(Math.max(0.05, 0.76 * 0.76 - (by - 0.22) * (by - 0.22)));
-        const [x, y, z] = sampleSphereSurface(rand, 0, by, bz, 0.065, 0.3);
-        setPoint(pos, col, i, x, y, z, 0.15, 0.17, 0.24);
-      }
-    }
-  }
-  return { positions: pos, colors: col };
+// 1-6. Crisp "particle pictures" drawn on a 2D canvas and sampled into particles.
+function art(draw, count, rand, opts = {}) {
+  return sampleDrawing(draw, { count, rand, ...opts });
 }
+const generateSnowman = (count, rand) => art(drawSnowman, count, rand, { worldH: 3.9, yOffset: -0.3 });
+const generateTree = (count, rand) => art(drawTree, count, rand, { worldH: 4.0, yOffset: -0.3 });
+const generateReindeer = (count, rand) => art(drawReindeer, count, rand, { worldH: 3.9, yOffset: -0.3 });
+const generateGift = (count, rand) => art(drawGift, count, rand, { worldH: 3.7, yOffset: -0.3 });
+const generateSnowflake = (count, rand) => art(drawSnowflake, count, rand, { worldH: 3.7, yOffset: -0.25 });
+const generateSleigh = (count, rand) =>
+  art((ctx, cw) => drawSleigh(ctx, cw), count, rand, { cw: 1024, ch: 512, worldH: 3.1, yOffset: -0.2 });
 
-// 2. Decorated Christmas Tree (2 Fingers)
-function generateTree(count, rand) {
+// Magic dust: glowing motes scattered across the whole screen (the wizard's playground).
+function generateMagic(count, rand) {
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
-
-  const ornamentPalette = [
-    [1.0, 0.18, 0.28],
-    [1.0, 0.84, 0.18],
-    [0.18, 0.85, 1.0],
-    [0.95, 0.32, 0.9],
+  const palette = [
+    [1.0, 0.84, 0.4],
+    [0.75, 0.55, 1.0],
+    [0.45, 0.9, 1.0],
+    [1.0, 0.95, 0.85],
   ];
-
   for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.68) {
-      // Layered conical pine boughs
-      const tier = Math.floor(rand() * 4);
-      const tierBase = -1.35 + tier * 0.72;
-      const tierHeight = 1.15 - tier * 0.12;
-      const localH = rand();
-      const y = tierBase + localH * tierHeight;
-      const maxR = (1.55 - tier * 0.26) * (1 - localH * 0.85);
-      const r = maxR * (0.45 + 0.55 * Math.pow(rand(), 0.45));
-      const a = rand() * Math.PI * 2;
-      const branchWave = 1 + 0.1 * Math.sin(a * 7 + tier);
-      const x = Math.cos(a) * r * branchWave;
-      const z = Math.sin(a) * r * branchWave;
-      const g = 0.42 + 0.45 * (1 - localH * 0.4) + rand() * 0.12;
-      setPoint(pos, col, i, x, y, z, 0.06 + rand() * 0.08, g, 0.18 + rand() * 0.12);
-    } else if (p < 0.81) {
-      // Golden spiral garland
-      const t = rand();
-      const y = -1.3 + t * 3.05;
-      const angle = t * Math.PI * 10;
-      const radius = (1 - t) * 1.48 + 0.1;
-      const jitter = (rand() - 0.5) * 0.08;
-      const x = Math.cos(angle) * radius + jitter;
-      const z = Math.sin(angle) * radius + jitter;
-      setPoint(pos, col, i, x, y + jitter * 0.5, z, 1.0, 0.82, 0.24);
-    } else if (p < 0.90) {
-      // Glowing ornaments
-      const t = rand() * 0.92;
-      const y = -1.25 + t * 2.9;
-      const radius = (1 - t) * 1.42 + 0.12;
-      const angle = rand() * Math.PI * 2;
-      const ox = Math.cos(angle) * radius;
-      const oz = Math.sin(angle) * radius;
-      const [sx, sy, sz] = sampleSphereSurface(rand, ox, y, oz, 0.075, 0.4);
-      const c = ornamentPalette[Math.floor(rand() * ornamentPalette.length)];
-      setPoint(pos, col, i, sx, sy, sz, c[0], c[1], c[2]);
-    } else if (p < 0.95) {
-      // Wooden trunk
-      const h = rand();
-      const a = rand() * Math.PI * 2;
-      const r = 0.24 * Math.sqrt(rand());
-      const y = -1.95 + h * 0.65;
-      setPoint(pos, col, i, Math.cos(a) * r, y, Math.sin(a) * r, 0.48, 0.26, 0.12);
-    } else {
-      // 3D Golden Star at apex (y = 2.02)
-      const arm = Math.floor(rand() * 5);
-      const baseAngle = (arm / 5) * Math.PI * 2 + Math.PI / 2;
-      const along = rand();
-      const rad = along * 0.38;
-      const spread = (1 - along) * 0.09;
-      const x = Math.cos(baseAngle) * rad + (rand() - 0.5) * spread;
-      const y = 2.02 + Math.sin(baseAngle) * rad + (rand() - 0.5) * spread;
-      const z = (rand() - 0.5) * 0.12;
-      setPoint(pos, col, i, x, y, z, 1.0, 0.92, 0.32);
-    }
-  }
-  return { positions: pos, colors: col };
-}
-
-// 3. Reindeer Bust with Antlers & Glowing Red Nose (3 Fingers)
-function generateReindeer(count, rand) {
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.34) {
-      // Head cranium (ellipsoid)
-      const [x, y, z] = sampleSphereSurface(rand, 0, 0.3, 0, 0.65, 0.18);
-      setPoint(pos, col, i, x * 0.86, y, z * 1.1, 0.68, 0.42, 0.22);
-    } else if (p < 0.52) {
-      // Neck / bust
-      const h = rand();
-      const a = rand() * Math.PI * 2;
-      const r = 0.45 + (1 - h) * 0.32;
-      const y = -1.25 + h * 1.3;
-      const z = -0.25 + h * 0.2;
-      setPoint(pos, col, i, Math.cos(a) * r * 0.85, y, z + Math.sin(a) * r * 0.8, 0.62, 0.36, 0.18);
-    } else if (p < 0.65) {
-      // Muzzle extending forward (+Z)
-      const t = rand();
-      const a = rand() * Math.PI * 2;
-      const r = 0.36 * (1 - t * 0.35);
-      const x = Math.cos(a) * r * 0.9;
-      const y = 0.08 + Math.sin(a) * r * 0.72 - t * 0.1;
-      const z = 0.45 + t * 0.75;
-      setPoint(pos, col, i, x, y, z, 0.78, 0.56, 0.36);
-    } else if (p < 0.74) {
-      // Glowing Rudolph red nose!
-      const [x, y, z] = sampleSphereSurface(rand, 0, 0.06, 1.24, 0.2, 0.45);
-      setPoint(pos, col, i, x, y, z, 1.0, 0.08, 0.16);
-    } else if (p < 0.94) {
-      // Branching Antlers (left & right)
-      const side = rand() < 0.5 ? -1 : 1;
-      const branch = rand();
-      const t = rand();
-      let x, y, z;
-      if (branch < 0.5) {
-        // Main sweeping beam
-        x = side * (0.3 + t * 1.05 + Math.sin(t * 2.2) * 0.18);
-        y = 0.75 + t * 1.25;
-        z = -0.05 - Math.sin(t * 2.5) * 0.25;
-      } else if (branch < 0.78) {
-        // Upper tine
-        x = side * (0.68 + t * 0.25);
-        y = 1.25 + t * 0.62;
-        z = 0.05 + t * 0.25;
-      } else {
-        // Forward brow tine
-        x = side * (0.48 + t * 0.22);
-        y = 0.98 + t * 0.42;
-        z = 0.05 + t * 0.45;
-      }
-      const thick = 0.045 * (1 - t * 0.4);
-      x += (rand() - 0.5) * thick;
-      y += (rand() - 0.5) * thick;
-      z += (rand() - 0.5) * thick;
-      setPoint(pos, col, i, x, y, z, 0.88, 0.72, 0.46);
-    } else if (p < 0.98) {
-      // Ears
-      const side = rand() < 0.5 ? -1 : 1;
-      const t = rand();
-      const x = side * (0.52 + t * 0.45);
-      const y = 0.58 + Math.sin(t * Math.PI) * 0.14;
-      const z = -0.1 + (rand() - 0.5) * 0.12;
-      setPoint(pos, col, i, x, y, z, 0.7, 0.44, 0.24);
-    } else {
-      // Bright eyes
-      const side = rand() < 0.5 ? -1 : 1;
-      const [x, y, z] = sampleSphereSurface(rand, side * 0.34, 0.44, 0.54, 0.06, 0.3);
-      setPoint(pos, col, i, x, y, z, 0.12, 0.12, 0.18);
-    }
-  }
-  return { positions: pos, colors: col };
-}
-
-// 4. Wrapped Gift Box with Ribbon & 3D Bow (4 Fingers)
-function generateGift(count, rand) {
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-  const half = 1.05;
-
-  for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.82) {
-      // Cube faces
-      const face = Math.floor(rand() * 6);
-      const u = (rand() * 2 - 1) * half;
-      const v = (rand() * 2 - 1) * half;
-      const jitter = (rand() - 0.5) * 0.04;
-      let x, y, z;
-      if (face === 0) { x = half + jitter; y = u; z = v; }
-      else if (face === 1) { x = -half + jitter; y = u; z = v; }
-      else if (face === 2) { x = u; y = half + jitter; z = v; }
-      else if (face === 3) { x = u; y = -half + jitter; z = v; }
-      else if (face === 4) { x = u; y = v; z = half + jitter; }
-      else { x = u; y = v; z = -half + jitter; }
-
-      // Check if on golden satin ribbon band
-      const ribbonW = 0.22;
-      const isRibbon =
-        (face === 0 || face === 1) ? Math.abs(v) < ribbonW :
-        (face === 2 || face === 3) ? (Math.abs(u) < ribbonW || Math.abs(v) < ribbonW) :
-        Math.abs(u) < ribbonW;
-
-      if (isRibbon) {
-        setPoint(pos, col, i, x * 1.015, y * 1.015, z * 1.015, 1.0, 0.84, 0.24);
-      } else {
-        setPoint(pos, col, i, x, y, z, 0.92, 0.12, 0.24);
-      }
-    } else {
-      // 3D Ribbon Bow on top (y = half + 0.08)
-      const lobe = Math.floor(rand() * 4);
-      const angleBase = (lobe * Math.PI) / 2 + Math.PI / 4;
-      const t = rand() * Math.PI * 2;
-      const loopR = 0.36;
-      const lx = Math.cos(angleBase) * (0.28 + Math.cos(t) * loopR * 0.7);
-      const lz = Math.sin(angleBase) * (0.28 + Math.cos(t) * loopR * 0.7);
-      const ly = half + 0.26 + Math.sin(t) * 0.22 + (rand() - 0.5) * 0.05;
-      setPoint(pos, col, i, lx, ly, lz, 1.0, 0.86, 0.28);
-    }
-  }
-  return { positions: pos, colors: col };
-}
-
-// 5. 6-Pointed Geometric Snowflake (5 Fingers / Open Hand)
-function generateSnowflake(count, rand) {
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.82) {
-      const arm = Math.floor(rand() * 6);
-      const angle = (arm / 6) * Math.PI * 2;
-      const ca = Math.cos(angle);
-      const sa = Math.sin(angle);
-      const px = -sa;
-      const py = ca;
-
-      const sub = rand();
-      let lx = 0, ly = 0;
-      if (sub < 0.45) {
-        // Main spine
-        lx = rand() * 2.15;
-        ly = (rand() - 0.5) * 0.07;
-      } else if (sub < 0.78) {
-        // Dendritic V-branches at 3 radii
-        const tier = [0.65, 1.15, 1.62][Math.floor(rand() * 3)];
-        const side = rand() < 0.5 ? -1 : 1;
-        const bLen = (0.72 - tier * 0.2) * rand();
-        const ba = side * (Math.PI / 3);
-        lx = tier + Math.cos(ba) * bLen;
-        ly = Math.sin(ba) * bLen + (rand() - 0.5) * 0.035;
-      } else {
-        // Inner hexagon ring
-        const r = 0.42;
-        const t = rand();
-        const a1 = angle;
-        const a2 = angle + Math.PI / 3;
-        const x1 = Math.cos(a1) * r;
-        const y1 = Math.sin(a1) * r;
-        const x2 = Math.cos(a2) * r;
-        const y2 = Math.sin(a2) * r;
-        const x = x1 + (x2 - x1) * t + (rand() - 0.5) * 0.03;
-        const y = y1 + (y2 - y1) * t + (rand() - 0.5) * 0.03;
-        const z = (rand() - 0.5) * 0.14;
-        setPoint(pos, col, i, x, y, z, 0.72, 0.94, 1.0);
-        continue;
-      }
-
-      const x = ca * lx + px * ly;
-      const y = sa * lx + py * ly;
-      const z = (rand() - 0.5) * 0.14;
-      const distNorm = Math.min(1, Math.hypot(x, y) / 2.2);
-      setPoint(pos, col, i, x, y, z, 0.55 + 0.45 * (1 - distNorm), 0.9 + 0.1 * (1 - distNorm), 1.0);
-    } else {
-      // Glowing frost cloud halo
-      const [x, y, z] = sampleSphereSurface(rand, 0, 0, 0, 2.35, 0.45);
-      setPoint(pos, col, i, x, y, z * 0.45, 0.45, 0.78, 1.0);
-    }
-  }
-  return { positions: pos, colors: col };
-}
-
-// 6. Santa Sleigh + Leaping Reindeer + "MERRY CHRISTMAS" (Fist)
-function generateSleigh(count, rand) {
-  const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-  const textPts = sampleTextPoints(['MERRY', 'CHRISTMAS'], {
-    width: 820,
-    height: 300,
-    fontSize: 94,
-    scaleX: 5.2,
-    scaleY: 1.9,
-    depth: 0.18,
-    offsetY: 1.15,
-  });
-
-  for (let i = 0; i < count; i++) {
-    const p = rand();
-    if (p < 0.42 && textPts.length > 0) {
-      const pt = textPts[Math.floor(rand() * textPts.length)];
-      const isTop = pt[1] > 1.15;
-      setPoint(
-        pos,
-        col,
-        i,
-        pt[0] + (rand() - 0.5) * 0.03,
-        pt[1] + (rand() - 0.5) * 0.03,
-        (rand() - 0.5) * pt[2],
-        isTop ? 1.0 : 0.95,
-        isTop ? 0.86 : 0.25,
-        isTop ? 0.28 : 0.32
-      );
-    } else if (p < 0.66) {
-      // Sleigh body & curved golden runners (left/back: x in [-2.1, -0.4], y ~ -0.75)
-      const part = rand();
-      if (part < 0.35) {
-        // Curved golden runners
-        const t = rand();
-        const side = rand() < 0.5 ? -0.26 : 0.26;
-        const x = -2.0 + t * 1.65;
-        const y = -1.2 + Math.pow(Math.max(0, t - 0.7), 2) * 3.8;
-        setPoint(pos, col, i, x, y, side + (rand() - 0.5) * 0.04, 1.0, 0.84, 0.24);
-      } else {
-        // Crimson sleigh hull + Santa silhouette
-        const t = rand();
-        const x = -1.95 + t * 1.35;
-        const hullH = 0.45 + Math.pow(1 - t, 1.5) * 0.42;
-        const y = -0.98 + rand() * hullH;
-        const z = (rand() - 0.5) * 0.62;
-        setPoint(pos, col, i, x, y, z, 0.92, 0.14, 0.22);
-      }
-    } else if (p < 0.84) {
-      // Leaping reindeer silhouette (x in [0.4, 2.0], y ~ -0.35)
-      const part = rand();
-      let x = 1.1, y = -0.45, z = 0;
-      if (part < 0.45) {
-        // Torso
-        const [sx, sy, sz] = sampleSphereSurface(rand, 1.15, -0.45, 0, 0.42, 0.3);
-        x = sx * 1.25 - 0.28;
-        y = sy * 0.75 - 0.1;
-        z = sz * 0.7;
-      } else if (part < 0.7) {
-        // Neck & head + red nose
-        const isNose = rand() < 0.18;
-        if (isNose) {
-          const [sx, sy, sz] = sampleSphereSurface(rand, 1.88, -0.02, 0, 0.09, 0.4);
-          setPoint(pos, col, i, sx, sy, sz, 1.0, 0.1, 0.18);
-          continue;
-        }
-        const t = rand();
-        x = 1.45 + t * 0.36;
-        y = -0.35 + t * 0.35 + (rand() - 0.5) * 0.14;
-        z = (rand() - 0.5) * 0.2;
-      } else {
-        // Leaping legs & antlers
-        const t = rand();
-        if (rand() < 0.5) {
-          x = 1.45 + t * 0.45;
-          y = -0.55 - t * 0.35;
-        } else {
-          x = 0.85 - t * 0.45;
-          y = -0.6 - t * 0.35;
-        }
-        z = (rand() < 0.5 ? -0.14 : 0.14) + (rand() - 0.5) * 0.05;
-      }
-      setPoint(pos, col, i, x, y, z, 0.82, 0.58, 0.34);
-    } else {
-      // Glowing trailing stardust behind sleigh
-      const t = rand();
-      const x = -2.4 + t * 4.5 - 0.5;
-      const y = -1.15 + Math.sin(t * 5) * 0.25 + (rand() - 0.5) * 0.35;
-      const z = (rand() - 0.5) * 0.8;
-      setPoint(pos, col, i, x, y, z, 1.0, 0.85 - t * 0.2, 0.35 + t * 0.5);
-    }
+    const c = palette[Math.floor(rand() * palette.length)];
+    const k = 0.55 + rand() * 0.45;
+    setPoint(
+      pos,
+      col,
+      i,
+      (rand() - 0.5) * 13,
+      (rand() - 0.5) * 7.2,
+      (rand() - 0.5) * 4 - 0.4,
+      c[0] * k,
+      c[1] * k,
+      c[2] * k
+    );
   }
   return { positions: pos, colors: col };
 }
@@ -977,6 +581,8 @@ export function generateShapeData(shapeId, count, customText = 'HAPPY 2027') {
       return generateFireworks(count, rand);
     case 'customText':
       return generateCustomText(count, rand, customText);
+    case 'magic':
+      return generateMagic(count, rand);
     case 'trail':
     default:
       return generateTrail(count, rand);

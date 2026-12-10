@@ -69,6 +69,9 @@ export default function App() {
     offsetY: 0,
     indexTipX: 0,
     indexTipY: 0,
+    tipNX: 0.5,
+    tipNY: 0.5,
+    gestureKey: 'none',
     depthZ: 0,
     roll: 0,
     pinchFactor: 1,
@@ -76,6 +79,8 @@ export default function App() {
     velocity: 0,
     burstTriggered: false,
   });
+
+  if (import.meta.env.DEV) window.__hand = handStateRef; // test hook (dev server only)
 
   if (!audioRef.current) {
     audioRef.current = new HolidayAudioEngine();
@@ -217,8 +222,8 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(() => {
       introDoneRef.current = true;
-      setActiveShape((prev) => (prev === 'intro2027' ? 'trail' : prev));
-    }, 6000);
+      setActiveShape((prev) => (prev === 'intro2027' ? 'magic' : prev));
+    }, 9500);
     return () => clearTimeout(t);
   }, []);
 
@@ -268,7 +273,8 @@ export default function App() {
         res.gestureKey &&
         res.gestureKey !== 'none'
       ) {
-        setActiveShape((prev) => (prev !== res.gestureKey ? res.gestureKey : prev));
+        const next = res.gestureKey === 'wand' ? 'magic' : res.gestureKey;
+        setActiveShape((prev) => (prev !== next ? next : prev));
       }
 
       if (res.burstTriggered) {
@@ -317,6 +323,40 @@ export default function App() {
     const actual = await audioRef.current.setMode(mode);
     setAudioMode(actual);
   }, []);
+
+  // Keyboard fallback / testing: 0 magic, 1-5 holiday pack, S sleigh, 6-9 extras, F fireworks.
+  useEffect(() => {
+    const keyMap = {
+      0: 'magic',
+      1: 'snowman',
+      2: 'tree',
+      3: 'reindeer',
+      4: 'gift',
+      5: 'snowflake',
+      s: 'sleigh',
+      6: 'year2027',
+      7: 'saturn',
+      8: 'galaxy',
+      9: 'heart',
+      f: 'fireworks',
+      i: 'intro2027',
+    };
+    const onKey = (e) => {
+      if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === ' ') {
+        e.preventDefault();
+        setBurstSignal((n) => n + 1);
+      } else if (k === 'm') {
+        handleToggleAudioPlay();
+      } else if (keyMap[k]) {
+        introDoneRef.current = true;
+        setActiveShape(keyMap[k]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleToggleAudioPlay]);
 
   const handleSnapPng = useCallback(() => {
     const meta = SHAPE_CATALOG.find((s) => s.id === activeShape);

@@ -101,13 +101,16 @@ export class HandTrackerService {
     ];
 
     let fingersUp = 0;
+    const up = [];
     for (const [tipIdx, pipIdx] of fingerPairs) {
       const tipDist = dist2D(landmarks[tipIdx], wrist);
       const pipDist = dist2D(landmarks[pipIdx], wrist);
-      if (tipDist > pipDist * 1.06) {
-        fingersUp += 1;
-      }
+      const isUp = tipDist > pipDist * 1.06;
+      up.push(isUp);
+      if (isUp) fingersUp += 1;
     }
+    // Pointing: index finger up, middle/ring/pinky curled (thumb doesn't matter).
+    const indexOnly = up[0] && !up[1] && !up[2] && !up[3];
 
     const thumbOut =
       dist2D(thumbTip, pinkyMcp) > dist2D(thumbIp, pinkyMcp) * 1.08 &&
@@ -124,6 +127,9 @@ export class HandTrackerService {
 
     return {
       fingersUp,
+      indexOnly,
+      tipNX: 1 - indexTip.x,
+      tipNY: indexTip.y,
       isFist: fingersUp === 0,
       isOpenPalm: fingersUp === 5,
       pinchFactor,
@@ -181,6 +187,8 @@ export class HandTrackerService {
         hands: [],
         gestureKey: 'none',
         fingersUp: 0,
+        tipNX: 0.5,
+        tipNY: 0.5,
         offsetX: 0,
         offsetY: 0,
         indexTipX: 0,
@@ -232,6 +240,7 @@ export class HandTrackerService {
 
     let rawGesture = 'trail';
     if (primary.isFist) rawGesture = 'sleigh';
+    else if (primary.indexOnly) rawGesture = 'wand';
     else if (primary.fingersUp === 1) rawGesture = 'snowman';
     else if (primary.fingersUp === 2) rawGesture = 'tree';
     else if (primary.fingersUp === 3) rawGesture = 'reindeer';
@@ -252,6 +261,8 @@ export class HandTrackerService {
       hands,
       gestureKey: this.stableGesture || rawGesture,
       fingersUp: primary.fingersUp,
+      tipNX: primary.tipNX,
+      tipNY: primary.tipNY,
       isFist: primary.isFist,
       offsetX,
       offsetY,

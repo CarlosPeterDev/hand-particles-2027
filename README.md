@@ -1,20 +1,21 @@
 # Hand Particles 2027 — Spatial Holiday & Gesture Studio
 
-A hand-controlled 3D particle morphing web application powered by **MediaPipe Hand Landmarker** (`@mediapipe/tasks-vision`), **Three.js** custom GLSL shaders, and **Web Audio API** (`AnalyserNode`).
+A hand-controlled 3D particle morphing web application powered by **MediaPipe Hands** (`@mediapipe/hands`, bundled locally), **Three.js** custom GLSL shaders, and **Web Audio API** (`AnalyserNode`).
 
 ## Features
 
 - **Trail-to-Shape Swirl Morphing:** Particles originate as a glowing midnight stardust ribbon in `#05070d` space and swirl smoothly into multi-color 3D formations.
 - **Core Holiday Gesture Pack (Finger Count & Fist):**
-  - `0` / Idle: **Midnight Trail**
-  - `1` Finger (Index): **Snowman** with carrot nose, scarf, coal buttons & top hat
+  - Idle / intro: dots scattered everywhere gather into **Merry Christmas 2027**, then drift as **magic dust**
+  - Point (index finger only): **Wizard Wand** — magic dust everywhere; dots orbit your fingertip, draw circles to cast a spell
+  - Thumb only: **Snowman** with carrot nose, scarf, coal buttons & top hat
   - `2` Fingers: **Decorated Christmas Tree** with golden spiral garland, multicolor ornaments & apex star
   - `3` Fingers: **Rudolph Reindeer Bust** with branching antlers & glowing red nose
   - `4` Fingers: **Wrapped Gift Box** with golden satin ribbon & 3D bow
   - `5` Fingers (Open Hand): **6-Pointed Crystal Snowflake** emerging from a frost cloud
   - `Fist`: **Santa's Sleigh & Leaping Reindeer** with trailing stardust & **MERRY CHRISTMAS** 3D particle text
 - **Expressive Hand Controls:**
-  - **Pinch (Thumb + Index):** Dynamically scales/zooms the 3D formation.
+  - Figures stay upright and the same size (no flipping, no zooming).
   - **Mirrored X/Y & Velocity:** Moving your hand right moves the 3D object right, with velocity-reactive curl turbulence.
   - **Wrist Roll & Palm Depth:** Tilts/rolls and adjusts Z-depth smoothly.
   - **Two-Hand Spread & Fist → Open Palm Combo:** Spread two hands to expand; snap from Fist to Open Palm for a golden supernova burst.
@@ -46,7 +47,7 @@ npm run build
 
 ## Keyboard Fallback Controls
 
-- `0`–`9`: Switch formations (`0` Trail, `1`–`5` Holiday Pack, `6` 2027, `7` Saturn, `8` Galaxy, `9` Heart)
+- `0`–`9`: Switch formations (`0` Wizard Magic, `1`–`5` Holiday Pack, `S` Sleigh, `6` 2027, `7` Saturn, `8` Galaxy, `9` Heart, `I` Intro)
 - `F`: Fireworks Burst
 - `Space`: Trigger Supernova Burst
 - `M`: Play / Pause Holiday Audio

@@ -212,14 +212,15 @@ export default function HudControls({
               </button>
             </div>
             <ul className="space-y-2 text-xs sm:text-sm text-slate-300">
-              <li><strong className="text-white">1 Finger (Move):</strong> Snowman + leaves live glowing stardust dots along your finger path</li>
+              <li><strong className="text-white">Point (index finger):</strong> Wizard wand — dots orbit your fingertip; draw circles &quot;around and around&quot; to cast a spell</li>
+              <li><strong className="text-white">Thumb only:</strong> Snowman</li>
               <li><strong className="text-white">2 Fingers:</strong> Decorated Christmas Tree with golden garland &amp; star</li>
               <li><strong className="text-white">3 Fingers:</strong> Rudolph Reindeer Bust with branching antlers &amp; red nose</li>
               <li><strong className="text-white">4 Fingers:</strong> Wrapped Gift Box with golden satin ribbon &amp; bow</li>
               <li><strong className="text-white">5 Fingers (Open Hand):</strong> 6-Pointed Crystal Snowflake</li>
               <li><strong className="text-white">Fist:</strong> Santa Sleigh &amp; Leaping Reindeer + Merry Christmas</li>
               <li><strong className="text-white">Sudden Open Palm:</strong> Opening your hand suddenly triggers a golden supernova burst</li>
-              <li><strong className="text-white">Pinch / Move / Roll / Two Hands:</strong> Scale, mirrored X/Y, tilt, and 2-hand expand</li>
+              <li><strong className="text-white">Move your hand:</strong> The figure gently follows (no flipping or zooming)</li>
             </ul>
             <div className="mt-4 pt-3 border-t border-white/10 text-[11px] text-slate-400">
               Audio: Built-in Web Audio API Holiday Chimes + optional CC-BY 3.0 &ldquo;We Wish You a Merry Christmas&rdquo; by Kevin MacLeod (incompetech.com / Wikimedia Commons).
