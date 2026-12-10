@@ -1,28 +1,32 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-
-// Files are served from this site first (copied/downloaded at build time by
-// scripts/fetch-mediapipe.mjs) so tracking does not depend on third-party hosts.
-// The public CDNs are only a fallback.
+// Hand tracking with the MediaPipe "Hands" solution (@mediapipe/hands).
+// All engine/model files are served from this site (see vite.config.js), so nothing is
+// fetched from third-party hosts at runtime.
 const BASE = import.meta.env.BASE_URL || '/';
-const SOURCES = [
-  {
-    wasm: `${BASE}mediapipe/wasm`,
-    model: `${BASE}mediapipe/hand_landmarker.task`,
-  },
-  {
-    wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
-    model:
-      'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task',
-  },
-];
+const HANDS_DIR = `${BASE}mediapipe/hands/`;
 
-const HAND_OPTIONS = {
-  runningMode: 'VIDEO',
-  numHands: 2,
-  minHandDetectionConfidence: 0.45,
-  minHandPresenceConfidence: 0.45,
-  minTrackingConfidence: 0.45,
-};
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-mp-src="${src}"]`);
+    if (existing && window.Hands) {
+      resolve();
+      return;
+    }
+    const el = document.createElement('script');
+    el.src = src;
+    el.async = true;
+    el.dataset.mpSrc = src;
+    el.onload = () => resolve();
+    el.onerror = () => reject(new Error('Could not load the hand-tracking engine.'));
+    document.head.appendChild(el);
+  });
+}
+
+function isMobileDevice() {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+  );
+}
 
 function dist2D(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -30,7 +34,10 @@ function dist2D(a, b) {
 
 export class HandTrackerService {
   constructor() {
-    this.landmarker = null;
+    this.hands = null;
+    this.busy = false;
+    this.latest = null;
+    this.fresh = false;
     this.lastVideoTime = -1;
     this.prevPalm = null;
     this.prevFingersUp = 0;
@@ -38,91 +45,44 @@ export class HandTrackerService {
     this.lastClosedTime = 0;
     this.gestureHistory = [];
     this.stableGesture = null;
-    this.vision = null;
-    this.source = null;
-    this.delegate = null;
     this.errorCount = 0;
-    this.switching = false;
     this.disposed = false;
     this.failed = false;
     this.lastError = '';
   }
 
-  async createLandmarker(delegate, source) {
-    if (this.vision?.source !== source) {
-      this.vision = {
-        source,
-        fileset: await FilesetResolver.forVisionTasks(source.wasm),
-      };
-    }
-    return HandLandmarker.createFromOptions(this.vision.fileset, {
-      baseOptions: { modelAssetPath: source.model, delegate },
-      ...HAND_OPTIONS,
-    });
-  }
-
   async init() {
-    if (this.landmarker) return this.landmarker;
+    if (this.hands) return this.hands;
     this.disposed = false;
     this.failed = false;
     this.errorCount = 0;
 
-    let lastErr = null;
-    for (const source of SOURCES) {
-      for (const delegate of ['GPU', 'CPU']) {
-        try {
-          this.landmarker = await this.createLandmarker(delegate, source);
-          this.source = source;
-          this.delegate = delegate;
-          return this.landmarker;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-    }
-    throw lastErr || new Error('Hand tracking model could not be loaded.');
+    await loadScript(`${HANDS_DIR}hands.js`);
+    if (!window.Hands) throw new Error('Could not load the hand-tracking engine.');
+
+    const hands = new window.Hands({ locateFile: (file) => `${HANDS_DIR}${file}` });
+    hands.setOptions({
+      maxNumHands: 2,
+      // 0 = lite model (faster on phones), 1 = full model
+      modelComplexity: isMobileDevice() ? 0 : 1,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+      selfieMode: false,
+    });
+    hands.onResults((results) => this.handleResults(results));
+    await hands.initialize();
+    this.hands = hands;
+    return hands;
   }
 
-  // GPU creation can succeed on devices where GPU inference later throws on every
-  // frame. After a few consecutive errors, rebuild on CPU; if CPU also fails, give up
-  // and flag `failed` so the app can tell the user instead of failing silently.
-  handleDetectError(err) {
-    this.errorCount += 1;
-    if (this.errorCount < 3) return;
-    this.errorCount = 0;
-
-    if (this.delegate === 'GPU') {
-      this.switching = true;
-      const old = this.landmarker;
-      this.landmarker = null;
-      try {
-        old?.close();
-      } catch {
-        // ignore close errors
-      }
-      this.createLandmarker('CPU', this.source)
-        .then((lm) => {
-          if (this.disposed) {
-            lm.close();
-            return;
-          }
-          this.landmarker = lm;
-          this.delegate = 'CPU';
-        })
-        .catch(() => {
-          this.failed = true;
-          this.lastError = 'Hand tracking could not start on this device.';
-        })
-        .finally(() => {
-          this.switching = false;
-        });
-    } else {
-      this.failed = true;
-      this.lastError = err?.message || 'Hand tracking stopped working on this device.';
-    }
+  handleResults(results) {
+    if (this.disposed) return;
+    const landmarks = results?.multiHandLandmarks || [];
+    this.latest = this.processHands(landmarks, performance.now());
+    this.fresh = true;
   }
 
-  analyzeHand(landmarks) {
+    analyzeHand(landmarks) {
     const wrist = landmarks[0];
     const thumbTip = landmarks[4];
     const thumbIp = landmarks[3];
@@ -176,22 +136,42 @@ export class HandTrackerService {
     };
   }
 
-  detect(videoEl, nowMs) {
-    if (this.failed || this.switching) return null;
-    if (!this.landmarker || !videoEl || videoEl.readyState < 2) return null;
-    if (videoEl.currentTime === this.lastVideoTime) return null;
-    this.lastVideoTime = videoEl.currentTime;
+// Call every animation frame. Feeds new camera frames to MediaPipe (one at a time) and
+  // returns the newest processed hand state, or null when nothing new is available.
+  detect(videoEl) {
+    if (this.failed || !this.hands || !videoEl) return null;
 
-    let result;
-    try {
-      result = this.landmarker.detectForVideo(videoEl, nowMs);
-      this.errorCount = 0;
-    } catch (err) {
-      this.handleDetectError(err);
-      return null;
+    if (
+      !this.busy &&
+      videoEl.readyState >= 2 &&
+      videoEl.videoWidth > 0 &&
+      videoEl.currentTime !== this.lastVideoTime
+    ) {
+      this.lastVideoTime = videoEl.currentTime;
+      this.busy = true;
+      this.hands
+        .send({ image: videoEl })
+        .then(() => {
+          this.errorCount = 0;
+        })
+        .catch((err) => {
+          this.errorCount += 1;
+          if (this.errorCount >= 5) {
+            this.failed = true;
+            this.lastError = err?.message || 'Hand tracking stopped working on this device.';
+          }
+        })
+        .finally(() => {
+          this.busy = false;
+        });
     }
-    const hands = result?.handLandmarks || [];
 
+    if (!this.fresh) return null;
+    this.fresh = false;
+    return this.latest;
+  }
+
+  processHands(hands, nowMs) {
     if (hands.length === 0) {
       this.prevPalm = null;
       this.gestureHistory = [];
@@ -288,9 +268,13 @@ export class HandTrackerService {
 
   dispose() {
     this.disposed = true;
-    if (this.landmarker) {
-      this.landmarker.close();
-      this.landmarker = null;
+    if (this.hands) {
+      try {
+        this.hands.close();
+      } catch {
+        // ignore close errors
+      }
+      this.hands = null;
     }
   }
 }

@@ -25,7 +25,9 @@ function friendlyCameraError(err) {
 export default function App() {
   const [activeShape, setActiveShape] = useState('intro2027');
   const [quality, setQuality] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 900 ? 'low' : 'normal'
+    typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
+      ? 'low'
+      : 'normal'
   );
   const [burstSignal, setBurstSignal] = useState(0);
 
@@ -191,7 +193,7 @@ export default function App() {
         await trackerRef.current.init();
       } catch {
         throw new Error(
-          'Could not load the hand-tracking model. Check your internet connection, then tap Cam Off to retry.'
+          'Could not load the hand-tracking engine. Check your connection, then tap Cam Off to retry.'
         );
       }
 
