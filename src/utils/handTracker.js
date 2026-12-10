@@ -1,8 +1,20 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 
-const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task';
+// Files are served from this site first (copied/downloaded at build time by
+// scripts/fetch-mediapipe.mjs) so tracking does not depend on third-party hosts.
+// The public CDNs are only a fallback.
+const BASE = import.meta.env.BASE_URL || '/';
+const SOURCES = [
+  {
+    wasm: `${BASE}mediapipe/wasm`,
+    model: `${BASE}mediapipe/hand_landmarker.task`,
+  },
+  {
+    wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
+    model:
+      'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task',
+  },
+];
 
 const HAND_OPTIONS = {
   runningMode: 'VIDEO',
@@ -27,6 +39,7 @@ export class HandTrackerService {
     this.gestureHistory = [];
     this.stableGesture = null;
     this.vision = null;
+    this.source = null;
     this.delegate = null;
     this.errorCount = 0;
     this.switching = false;
@@ -35,12 +48,15 @@ export class HandTrackerService {
     this.lastError = '';
   }
 
-  async createLandmarker(delegate) {
-    if (!this.vision) {
-      this.vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+  async createLandmarker(delegate, source) {
+    if (this.vision?.source !== source) {
+      this.vision = {
+        source,
+        fileset: await FilesetResolver.forVisionTasks(source.wasm),
+      };
     }
-    return HandLandmarker.createFromOptions(this.vision, {
-      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    return HandLandmarker.createFromOptions(this.vision.fileset, {
+      baseOptions: { modelAssetPath: source.model, delegate },
       ...HAND_OPTIONS,
     });
   }
@@ -50,14 +66,21 @@ export class HandTrackerService {
     this.disposed = false;
     this.failed = false;
     this.errorCount = 0;
-    try {
-      this.landmarker = await this.createLandmarker('GPU');
-      this.delegate = 'GPU';
-    } catch {
-      this.landmarker = await this.createLandmarker('CPU');
-      this.delegate = 'CPU';
+
+    let lastErr = null;
+    for (const source of SOURCES) {
+      for (const delegate of ['GPU', 'CPU']) {
+        try {
+          this.landmarker = await this.createLandmarker(delegate, source);
+          this.source = source;
+          this.delegate = delegate;
+          return this.landmarker;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
     }
-    return this.landmarker;
+    throw lastErr || new Error('Hand tracking model could not be loaded.');
   }
 
   // GPU creation can succeed on devices where GPU inference later throws on every
@@ -77,7 +100,7 @@ export class HandTrackerService {
       } catch {
         // ignore close errors
       }
-      this.createLandmarker('CPU')
+      this.createLandmarker('CPU', this.source)
         .then((lm) => {
           if (this.disposed) {
             lm.close();

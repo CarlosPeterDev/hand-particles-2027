@@ -55,6 +55,7 @@ export default function App() {
   const videoRef = useRef(null);
   const mountedRef = useRef(false);
   const startingRef = useRef(false);
+  const introDoneRef = useRef(false);
   const autoStartedRef = useRef(false);
   const streamRef = useRef(null);
   const trackerRef = useRef(null);
@@ -200,7 +201,6 @@ export default function App() {
       }
 
       setCameraActive(true);
-      setActiveShape('trail');
     } catch (err) {
       setCameraError(friendlyCameraError(err));
       stopCamera();
@@ -209,6 +209,16 @@ export default function App() {
       setIsLoadingCamera(false);
     }
   }, [stopCamera]);
+
+  // The "Merry Christmas 2027" intro plays as soon as the site loads (independent of
+  // the camera); afterwards hand gestures take over.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      introDoneRef.current = true;
+      setActiveShape((prev) => (prev === 'intro2027' ? 'trail' : prev));
+    }, 6000);
+    return () => clearTimeout(t);
+  }, []);
 
   // Start the camera as soon as the site opens (no "start" button).
   useEffect(() => {
@@ -250,7 +260,12 @@ export default function App() {
 
       handStateRef.current = res;
 
-      if (res.handCount > 0 && res.gestureKey && res.gestureKey !== 'none') {
+      if (
+        introDoneRef.current &&
+        res.handCount > 0 &&
+        res.gestureKey &&
+        res.gestureKey !== 'none'
+      ) {
         setActiveShape((prev) => (prev !== res.gestureKey ? res.gestureKey : prev));
       }
 
